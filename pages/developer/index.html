@@ -1,95 +1,26 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en" data-langs="en zh" data-default-lang="en"
+      data-language-paths='{"en":"guide/en/","zh":"guide/zh/"}'
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="chrono-kameo-es v0.3.0 开发者指南。运行 Rust 订单示例，选择写入模式，并从持久化事件构建查询投影。">
-  <title>chrono-kameo-es · 开发者指南</title>
+  <meta name="description" content="Read the chrono-kameo-es developer guide in English or Chinese.">
+  <title>chrono-kameo-es · Developer guide / 开发者指南</title>
+  <link rel="alternate" hreflang="en" href="guide/en/">
+  <link rel="alternate" hreflang="zh-CN" href="guide/zh/">
   <link rel="stylesheet" href="assets/tokens.css">
   <link rel="stylesheet" href="site-theme.css">
+  <script src="assets/site.js"></script>
 </head>
 <body class="developer">
-  <a class="skip-link" href="#main">跳到正文</a>
-  <header class="bar">
-    <div class="wrap bar-inner">
-      <a class="brand" href="./"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
-      <nav aria-label="主导航">
-        <a href="#quickstart">快速开始</a>
-        <a href="#modes">写入模式</a>
-        <a href="#roadmap">路线图</a>
-        <a class="source" href="https://github.com/ChronoAIProject/chrono-kameo-es">GitHub ↗</a>
-      </nav>
-    </div>
-  </header>
-  <main id="main" class="wrap">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="intro">
-        <p class="context">Rust <span>/</span> Kameo <span>/</span> <a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/v0.3.0">v0.3.0</a></p>
-        <h1 id="hero-title">事件溯源<br>开发者指南<span aria-hidden="true">.</span></h1>
-        <p class="lede">从一条订单发货命令开始，观察事件何时写入、状态如何恢复，以及查询端何时看得到变化。</p>
-        <div class="actions"><a class="primary" href="#quickstart">运行第一个订单 <span aria-hidden="true">↓</span></a><a class="secondary" href="#modes">选择写入模式 <span aria-hidden="true">→</span></a></div>
-      </div>
-      <figure class="trace">
-        <figcaption><span class="signal" aria-hidden="true"></span><strong>持久化写入</strong><code>order/42</code></figcaption>
-        <div class="trace-body">
-          <div class="trace-node"><i aria-hidden="true"></i><div><small>命令 · OrderActor</small><b>Ship</b></div></div>
-          <div class="trace-node event"><i aria-hidden="true"></i><div><small>事件 · Journal</small><b>Event::Shipped</b></div><span class="revision">rev 1</span></div>
-          <div class="trace-node"><i aria-hidden="true"></i><div><small>状态 · Order</small><b>shipped = true</b></div></div>
-        </div>
-        <div class="trace-foot"><span aria-hidden="true">↳</span><code>Accepted revision 1</code></div>
-      </figure>
-    </section>
-
-    <section class="chapter" id="quickstart" aria-labelledby="quick-title">
-      <div class="chapter-head"><h2 id="quick-title">运行第一个订单</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/examples/order.rs">订单示例源码 ↗</a></div>
-      <div class="split">
-        <div class="explanation"><h3>先从内存开始</h3><p>准备好 Git、rustup 和本机 Rust 编译环境。检出发行标签后，Cargo 按仓库配置使用 Rust 1.97.0 与锁文件。内存模式可以直接运行，无需启动数据库。</p><p>示例创建一个订单 actor，接受发货命令，并返回首个事件的版本。重新运行会创建一个新的内存订单。</p></div>
-        <div class="terminal">
-          <div class="file-head"><span>运行上游示例</span><span>Shell</span></div>
-          <pre tabindex="0" aria-label="运行订单示例命令"><code>git clone --branch v0.3.0 --depth 1 \
-  https://github.com/ChronoAIProject/chrono-kameo-es.git
-cd chrono-kameo-es
-ORDER_WRITE_MODE=memory cargo run --locked --example order -- ship scratch</code></pre>
-          <div class="output"><span>输出</span> <samp>Accepted revision 1</samp></div>
-        </div>
-      </div>
-      <details class="install"><summary>在自己的 Cargo 项目中引用这个版本</summary><pre tabindex="0"><code>cargo add chrono-kameo-es --git https://github.com/ChronoAIProject/chrono-kameo-es --tag v0.3.0</code></pre></details>
-    </section>
-
-    <section class="chapter" id="modes" aria-labelledby="modes-title">
-      <div class="chapter-head"><h2 id="modes-title">选择写入模式</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/src/entity.rs">Entity API ↗</a></div>
-      <p class="section-intro">三种模式都调用 <code>execute</code>。先确定业务可以在哪一步回复成功，再看进程退出时能恢复什么。</p>
-      <div class="modes">
-        <article><code class="mode-name">memory</code><h3>内存状态</h3><p>命令更新本地状态后返回。进程重启会丢失整个流，适合临时会话和可重建的状态。</p><code class="api">Entity::memory()</code></article>
-        <article><code class="mode-name">write_behind</code><h3>异步写回</h3><p>单写者收到队列确认并更新本地状态后返回。默认内存队列中的待写事件可能丢失。使用 <code>flush()</code> 等待日志追加和消费确认。</p><code class="api">Entity::write_behind(…)</code></article>
-        <article><code class="mode-name">durable</code><h3>持久化优先</h3><p>按预期版本追加事件成功、更新状态后返回。重启从快照和后续事件恢复。多副本写同一订单时，版本冲突会触发重新求值。</p><code class="api">Entity::open(…)</code></article>
-      </div>
-      <p class="note">写回队列和事件库可以独立选择。Redis Streams 与 Kafka 队列各有自己的刷盘、复制与恢复条件。<a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/README.md">查看存储与队列选型表 ↗</a></p>
-    </section>
-
-    <section class="chapter" id="projection" aria-labelledby="projection-title">
-      <div class="chapter-head"><h2 id="projection-title">从订单到查询文档</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/src/projection.rs">ProjectionStore API ↗</a></div>
-      <div class="split">
-        <div class="explanation"><h3>持久化后再投影</h3><p>启动本地 MongoDB，在刚才的仓库目录运行示例，使用一个全新的订单 ID。再次发货会收到 <code>already shipped</code>。投影命令将同一版本的订单状态写入 <code>orderSummary</code> 集合。</p><p>投影按版本更新。业务负责投递任务和失败重试。需要立即确认是否发货时，读取权威订单状态。</p></div>
-        <div class="terminal">
-          <div class="file-head"><span>写入并投影</span><span>Shell · MongoDB</span></div>
-          <pre tabindex="0" aria-label="持久化和投影命令"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/orders_demo
-ORDER_WRITE_MODE=durable cargo run --locked --example order -- ship 42
-cargo run --locked --example order -- project 42</code></pre>
-          <div class="output"><span>输出</span> <samp>Accepted revision 1<br>Projected revision 1</samp></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter" id="roadmap" aria-labelledby="road-title">
-      <div class="chapter-head"><h2 id="road-title">站点路线图</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/milestones">查看里程碑 ↗</a></div>
-      <ol class="road">
-        <li><div><span>首版接入指南</span><h3><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/1">跑通订单并选择写入模式 ↗</a></h3><p>运行固定版本订单示例，核对返回版本并从线上站点查到三种写入合同。</p></div></li>
-        <li><div><span>生产接入指南 · 写侧</span><h3><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/2">队列恢复与写者交接 ↗</a></h3><p>接续写回模式，用同一条订单流核对进程中断后的待确认事件与恢复版本。</p></div></li>
-        <li><div><span>生产接入指南 · 读侧</span><h3><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/3">版本化投影与重建 ↗</a></h3><p>接续持久化示例，验证旧版本重试、索引重建以及切换后的查询结果。</p></div></li>
-      </ol>
-    </section>
+  <main class="wrap language-choice">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</div>
+    <h1>Developer guide<br><span lang="zh-CN">开发者指南</span></h1>
+    <nav class="actions" aria-label="Language / 语言">
+      <a class="primary" href="guide/en/" lang="en" hreflang="en" data-lang-set="en">English</a>
+      <a class="secondary" href="guide/zh/" lang="zh-CN" hreflang="zh-CN" data-lang-set="zh">中文</a>
+    </nav>
   </main>
-  <footer class="wrap"><a class="brand" href="./"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">反馈文档问题 ↗</a></footer>
 </body>
 </html>

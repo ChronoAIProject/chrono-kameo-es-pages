@@ -1,13 +1,18 @@
 [site]
 repo = "ChronoAIProject/chrono-kameo-es-pages"
-languages = ["zh"]
+languages = ["en", "zh"]
 homepage = "pages/developer/index.html"
 stylesheet = "site-theme.css"
 
+[site.mounts]
+guide = "pages/developer/guide"
+
 [site.title]
+en = "chrono-kameo-es developer guide"
 zh = "chrono-kameo-es 开发者指南"
 
 [site.tagline]
+en = "Build event-sourced services with Rust and Kameo"
 zh = "用 Rust 与 Kameo 构建事件溯源服务"
 
 [trureturing]
