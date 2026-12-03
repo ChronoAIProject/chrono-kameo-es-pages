@@ -143,11 +143,19 @@ fn main() {
         (".github/actions/harness-tools/action.yml", include_bytes!("../../.github/actions/harness-tools/action.yml").as_slice()),
         (".github/actions/setup/action.yml", include_bytes!("../../.github/actions/setup/action.yml").as_slice()),
         (".github/workflows/check.yml", include_bytes!("../../.github/workflows/check.yml").as_slice()),
+        (".github/workflows/toolchain-image.yml", include_bytes!("../../.github/workflows/toolchain-image.yml").as_slice()),
         (".github/workflows/ci.yml", include_bytes!("../../.github/workflows/ci.yml").as_slice()),
         (".github/workflows/template-release.yml", include_bytes!("../../.github/workflows/template-release.yml").as_slice()),
+        (".github/workflows/release.yml", include_bytes!("../../.github/workflows/release.yml").as_slice()),
         ("tools/ci/harness_check.py", include_bytes!("../../tools/ci/harness_check.py").as_slice()),
+        ("tools/ci/run.py", include_bytes!("../../tools/ci/run.py").as_slice()),
+        ("tools/tests/test_ci_transport.py", include_bytes!("../../tools/tests/test_ci_transport.py").as_slice()),
         ("tools/ci/plan.py", include_bytes!("../../tools/ci/plan.py").as_slice()),
         ("tools/tests/test_ci_performance.py", include_bytes!("../../tools/tests/test_ci_performance.py").as_slice()),
+        ("tools/tbook/github.py", include_bytes!("../../tools/tbook/github.py").as_slice()),
+        ("tools/tbook/lean.py", include_bytes!("../../tools/tbook/lean.py").as_slice()),
+        ("tools/tbook/requests.py", include_bytes!("../../tools/tbook/requests.py").as_slice()),
+        ("tools/tests/test_github.py", include_bytes!("../../tools/tests/test_github.py").as_slice()),
         ("tools/ci/testing.py", include_bytes!("../../tools/ci/testing.py").as_slice()),
         ("tools/tests/test_harness.py", include_bytes!("../../tools/tests/test_harness.py").as_slice()),
         ("tools/tests/test_verification.py", include_bytes!("../../tools/tests/test_verification.py").as_slice()),
@@ -208,12 +216,16 @@ fn main() {
     assert_eq!(String::from_utf8(result.stdout).unwrap().lines().collect::<Vec<_>>(), expected);
     let impact = std::process::Command::new("python3")
         .args(["-B", "-m", "unittest", "test_ci_performance.AffectedPlanTest.test_collaboration_ownership_additions_do_not_select_publication_outputs",
-            "test_ci_performance.PostBuildSelectionTest"])
+            "test_ci_performance.PostBuildSelectionTest", "test_ci_transport.BrowserShardTests",
+            "test_template.NoBooksTests.test_release_plan_skips_only_the_current_repository_layer_version",
+            "test_verification.ExportRegressionWorkflowTests"])
         .env("PYTHONPATH", "tools:tools/tests")
         .output().expect("run workflow impact regression");
     assert!(impact.status.success(), "{}", String::from_utf8_lossy(&impact.stderr));
     let toolchain = std::process::Command::new("python3")
         .args(["-B", "-m", "unittest",
+            "test_github.EvidenceRequestsTest",
+            "test_verification.BuildCacheWorkflowTests.test_image_build_prepares_stills_for_the_example_tests",
             "test_verification.BuildCacheWorkflowTests.test_pdf_and_epub_jobs_see_the_same_system_fonts",
             "test_verification.BuildCacheWorkflowTests.test_chromium_install_is_bounded_and_cleans_up_on_linux",
             "test_verification.BuildCacheWorkflowTests.test_system_package_installation_has_apt_deadlines"])

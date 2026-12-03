@@ -14,7 +14,8 @@ from ci import harness_accept as accept, harness_check as check, testing
 
 class Tree:
     def __init__(self, rows, *files):
-        self.data = {check.REGISTRY: {"schema_version": 2, "files": [row(check.REGISTRY), *rows]}}
+        self.data = {check.REGISTRY: {"schema_version": 2, "files": [row(check.REGISTRY), *rows],
+                                      "execution_plans": {"test:tbook": {}, "test:template-manifest": {}}}}
         self.files = {check.REGISTRY, *files}
         self.file_modes = dict.fromkeys(self.files, "100644")
 
@@ -51,6 +52,45 @@ class FilemapTests(unittest.TestCase):
                     self.assertEqual(output.read_text(), "template-release=true\n"
                                      if tag in ("v1.33.2", "v2.0.0-rc.1") else "")
 
+    def test_macos_installation_uses_the_actual_setup_inputs_and_git_range(self):
+        workflow = (check.ROOT / ".github/workflows/check.yml").read_text()
+        step = workflow.split("      - name: Select macOS installation\n", 1)[1]
+        script = dedent(step.split("        run: |\n", 1)[1].split("\n  macos:", 1)[0])
+        stub = r"""
+git() {
+    [[ "$1 $2 $3" == "diff --quiet --no-renames" && "$4" == "$EXPECT_BASE" && "$5" == "$GITHUB_SHA" && "$6" == "--" ]] || return 98
+    shift 6
+    if [[ "$DIFF_ERROR" == true ]]; then return 128; fi
+    local input
+    for input in "$@"; do
+        if [[ "$CHANGED" == "$input" || "$CHANGED" == "$input/"* ]]; then return 1; fi
+    done
+    return 0
+}
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            def run(event="pull_request", path="README.md", before="push-base", ref_type="branch", error=False):
+                output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-eu", "-c", stub + script], capture_output=True, text=True,
+                    env=dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF_TYPE=ref_type,
+                             GITHUB_OUTPUT=str(output), GITHUB_SHA="candidate", BEFORE=before,
+                             EXPECT_BASE="candidate^1" if event == "pull_request" else before,
+                             CHANGED=path, DIFF_ERROR=str(error).lower()))
+                return result.returncode, output.read_text().strip()
+            self.assertEqual(run(), (0, "required=false"))
+            for path in (".github/actions/harness-tools/action.yml", ".chrono-harness/install-tools.sh",
+                         ".chrono-harness/check-template-host.sh", ".github/workflows/check.yml",
+                         ".config/mise/conf.d/chrono-harness.toml"):
+                with self.subTest(path=path):
+                    self.assertEqual(run(path=path), (0, "required=true"))
+            self.assertEqual(run("push"), (0, "required=false"))
+            self.assertEqual(run("push", before="0" * 40), (0, "required=true"))
+            self.assertEqual(run("push", ref_type="tag"), (0, "required=true"))
+            self.assertEqual(run("workflow_dispatch"), (0, "required=true"))
+            self.assertEqual(run(error=True), (128, ""))
+
     def test_native_file_check_installs_only_tools_for_selected_tests(self):
         args = SimpleNamespace(base="HEAD^", full=False, list=False, slow=False)
         npm = ["npm", "ci", "--no-audit", "--no-fund"]
@@ -64,8 +104,8 @@ class FilemapTests(unittest.TestCase):
         ):
             selected = dict(unit_tests=units, browser_tests=browsers, suites=suites, layer_manifests=[])
             with (self.subTest(source=source, selected=selected),
-                  patch.dict(os.environ, CHRONO_CHECK_SOURCE=source),
-                  patch.object(testing, "working_changes", return_value=(None, None, [])),
+                  patch.dict(os.environ, CHRONO_CHECK_SOURCE=source, GITHUB_EVENT_NAME="push"),
+                  patch.object(testing, "working_changes", return_value=(SimpleNamespace(sha="base"), None, [])),
                   patch.object(testing.template, "_origin_repo", return_value="library"),
                   patch.object(check.plan, "impact", return_value=selected),
                   patch.object(testing, "run_tests") as tests,
@@ -79,6 +119,36 @@ class FilemapTests(unittest.TestCase):
                 if suites:
                     self.assertEqual(commands[-1][:2], ["node", "tools/node/viz-test.mjs"])
                 self.assertEqual(tests.call_args_list, [call(units), call(browsers, required=True)])
+
+    def test_browser_matrix_ownership_requires_the_managed_workflow_and_exact_pr_tree(self):
+        repo, base, head, merge = "owner/books", "a" * 40, "b" * 40, "c" * 40
+        workflow = ".github/workflows/ci.yml"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / workflow).parent.mkdir(parents=True)
+            (root / workflow).write_text("managed workflow")
+            manifest = testing.template.Manifest("template", "1", {workflow: testing.template.file_entry(root / workflow)})
+            (root / testing.template.MANIFEST_NAME).write_text(manifest.to_json())
+            policy = root / ".chrono-harness/pr-policy.json"
+            policy.parent.mkdir()
+            policy.write_text('{"required_checks":["Check"]}')
+            event = root / "event"
+            event.write_text(json.dumps({"pull_request": {"merge_commit_sha": merge, "base": {"repo": {"full_name": repo}},
+                                                         "head": {"sha": head}}}))
+            env = {"CHRONO_CHECK_SOURCE": "ci", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_REPOSITORY": repo,
+                   "GITHUB_EVENT_PATH": str(event), "CHRONO_WORKFLOW_REVISION": merge}
+            parents = f"{merge} {base} {head}".encode()
+            for outputs, expected in (([parents, b"", b""], merge), ([b"wrong tree"], None),
+                                      ([parents, b"changed workflow"], None), ([parents, b"", b"dirty"], None)):
+                with patch.dict(os.environ, env), patch.object(check.plan, "git", side_effect=outputs):
+                    self.assertEqual(testing.pr_browser_matrix(root, base, repo), expected)
+            with patch.dict(os.environ, env), patch.object(check.plan, "git") as git:
+                (root / workflow).write_text("custom workflow")
+                self.assertIsNone(testing.pr_browser_matrix(root, base, repo))
+                (root / workflow).write_text("managed workflow")
+                policy.write_text('{"required_checks":[]}')
+                self.assertIsNone(testing.pr_browser_matrix(root, base, repo))
+                git.assert_not_called()
 
     def test_manual_harness_recovery_requires_the_open_pull_request_merge_tree(self):
         workflow = (check.ROOT / ".github/workflows/check.yml").read_text()
@@ -240,7 +310,7 @@ mise() { printf '%s\n' "$*"; }
 
         def view(tree):
             return {
-                "filemap": {"schema_version": 2, "files": [
+                "filemap": {**tree.json(check.REGISTRY), "files": [
                     row(p) for p in sorted(tree.files) if p in (check.REGISTRY, solution, helper)
                 ]},
                 "file_origins": {
@@ -280,6 +350,23 @@ mise() { printf '%s\n' "$*"; }
             new.file_modes[solution] = "120000"
             with self.assertRaises(subprocess.CalledProcessError):
                 check.selection(old, new, [solution])
+
+    def test_book_test_target_must_have_a_plan_at_the_same_endpoint(self):
+        source = ".chrono-harness/filemap.project.json"
+        test_id = "test:rotor-readout"
+        book = Tree([row(source)], source, "rotor.js")
+        book.data[source] = {"files": [row("rotor.js", test_id)],
+                             "execution_plans": {test_id: {"operations": ["verify.rotor"]}}}
+        merged = {**book.json(check.REGISTRY),
+                  "files": [*book.json(check.REGISTRY)["files"], *book.data[source]["files"]],
+                  "execution_plans": {**book.json(check.REGISTRY)["execution_plans"],
+                                      **book.data[source]["execution_plans"]}}
+        with patch.object(check, "filemap_view", return_value={"filemap": merged, "file_origins": {}}):
+            rows, *_ = check.registry(book, required=True)
+            self.assertEqual(rows["rotor.js"]["edges"], [{"kind": "test-execution", "to": test_id}])
+            del merged["execution_plans"][test_id]
+            with self.assertRaisesRegex(ValueError, "rotor.js.*" + test_id):
+                check.registry(book, required=True)
 
     def test_unknown_edges_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "unknown.py"):
