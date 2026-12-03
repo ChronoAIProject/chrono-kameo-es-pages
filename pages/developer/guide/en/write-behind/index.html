@@ -101,8 +101,6 @@ mongod --dbpath "$RECOVERY_DATA/mongo" --port 27018 \
 redis-server --dir "$RECOVERY_DATA/redis" --port 6380 --bind 127.0.0.1 \
   --appendonly yes --appendfsync always --maxmemory-policy noeviction \
   --daemonize yes --logfile "$RECOVERY_DATA/redis.log"
-redis-cli -p 6380 ping
-
 export MONGODB_URI=mongodb://127.0.0.1:27018/write_recovery
 export EVENT_STORE_PROVIDER=mongo STATE_STORE_PROVIDER=mongo
 export ORDER_WRITE_MODE=write_behind WRITE_QUEUE_PROVIDER=redis
@@ -110,6 +108,7 @@ export WRITE_QUEUE_REDIS_URL=redis://127.0.0.1:6380
 export WRITE_QUEUE_REDIS_AOF_REPLICAS=0
 QUEUE_KEY=chrono:write-queue:v1:write_recovery/order/handoff-42</code></pre>
       </div>
+      <p class="note">Wait for <code>Ready to accept connections</code> in <code>$RECOVERY_DATA/redis.log</code>, then verify that <code>redis-cli -p 6380 ping</code> returns <code>PONG</code>.</p>
       <div class="explanation">
         <h3>Interrupt the first append</h3>
         <p>Make MongoDB reject the next <code>update</code>. The writer opens normally and Redis retains the event, then the journal append fails and the order process exits. The CLI prints <code>Accepted revision 1</code> only after its own <code>flush()</code> succeeds. The event is still pending after this failure.</p>

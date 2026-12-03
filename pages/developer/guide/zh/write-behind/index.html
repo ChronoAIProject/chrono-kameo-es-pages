@@ -101,8 +101,6 @@ mongod --dbpath "$RECOVERY_DATA/mongo" --port 27018 \
 redis-server --dir "$RECOVERY_DATA/redis" --port 6380 --bind 127.0.0.1 \
   --appendonly yes --appendfsync always --maxmemory-policy noeviction \
   --daemonize yes --logfile "$RECOVERY_DATA/redis.log"
-redis-cli -p 6380 ping
-
 export MONGODB_URI=mongodb://127.0.0.1:27018/write_recovery
 export EVENT_STORE_PROVIDER=mongo STATE_STORE_PROVIDER=mongo
 export ORDER_WRITE_MODE=write_behind WRITE_QUEUE_PROVIDER=redis
@@ -110,6 +108,7 @@ export WRITE_QUEUE_REDIS_URL=redis://127.0.0.1:6380
 export WRITE_QUEUE_REDIS_AOF_REPLICAS=0
 QUEUE_KEY=chrono:write-queue:v1:write_recovery/order/handoff-42</code></pre>
       </div>
+      <p class="note">等 <code>$RECOVERY_DATA/redis.log</code> 出现 <code>Ready to accept connections</code>，再执行 <code>redis-cli -p 6380 ping</code> 并确认返回 <code>PONG</code>。</p>
       <div class="explanation">
         <h3>中断第一次追加</h3>
         <p>让 MongoDB 拒绝下一次 <code>update</code>。写者正常打开，Redis 保留入队的事件。日志追加失败后，订单进程退出。CLI 在自己的 <code>flush()</code> 成功后才打印 <code>Accepted revision 1</code>。本次失败后，事件仍待写入。</p>
