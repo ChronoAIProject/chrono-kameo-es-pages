@@ -1,22 +1,20 @@
-# chrono-kameo-es developer guide · 开发者指南
+# chrono-kameo-es · Developer center / 开发者中心
 
-[English guide](https://chronoaiproject.github.io/chrono-kameo-es-pages/guide/en/) · [中文指南](https://chronoaiproject.github.io/chrono-kameo-es-pages/guide/zh/) · [Roadmap / 路线图](https://github.com/ChronoAIProject/chrono-kameo-es-pages/milestones)
+Run the Rust order example, choose a storage and acknowledgement policy, and follow the production guides for writer handoff and read-model rebuilds. The site documents the 0.4.x LTS line at v0.4.3.
 
-Run the Rust order example, compare write acknowledgements and recoverability, and build a MongoDB query projection. Both editions use the same library tag. [chrono-kameo-es v0.3.0](https://github.com/ChronoAIProject/chrono-kameo-es/tree/v0.3.0)
+运行 Rust 订单示例，选择存储和确认策略，并按生产指南演练写者交接和读模型重建。本站以 v0.4.3 为基线，介绍 0.4.x 长期维护版。
 
-本仓维护 Rust 开发者的中英文接入指南。两版使用同一订单示例讲解写入确认、重启恢复和查询投影。站点事项在本仓跟踪，库的 API 与实现由上游仓库维护。
+[Official site / 官网](https://chronoaiproject.github.io/chrono-kameo-es-pages/) · [English](https://chronoaiproject.github.io/chrono-kameo-es-pages/guide/en/) · [中文](https://chronoaiproject.github.io/chrono-kameo-es-pages/guide/zh/) · [Roadmap / 路线图](https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/7) · [Library release / 库发行版](https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3)
 
-## Local preview · 本地预览
+## Local preview / 本地预览
 
-From the repository root, run the following commands and open the address printed by the server.
+From the repository root, build the site, start the preview server and open the address it prints.
 
-在仓库根目录运行以下命令，然后打开终端显示的本地地址。
+在仓库根目录构建站点并启动预览服务，然后打开终端显示的地址。
 
 ```sh
 ./tbook build site
 ./tbook serve
 ```
 
-The site publishes both editions by default. Place matching changes in both guides and preserve their shared section anchors. [English source](pages/developer/guide/en/index.html) · [中文源文件](pages/developer/guide/zh/index.html) · [Site configuration](site.toml)
-
-中英文页面默认同时发布。根地址根据语言偏好选择版本，也提供静态语言链接。修改两版内容时保持章节锚点一致，按改动范围运行 `./tbook test --list`、`./tbook test` 并构建站点。PR 合入 `main` 后由 Pages 工作流部署。 [贡献约定](CONTRIBUTING.md)
+Update both languages together and preserve their shared section anchors. Use the registered verification workflow before opening a PR. GitHub Pages deploys from `main`. [English source](pages/developer/guide/en/index.html) · [中文源文件](pages/developer/guide/zh/index.html) · [Verification / 验证](.chrono-harness/USAGE.md)

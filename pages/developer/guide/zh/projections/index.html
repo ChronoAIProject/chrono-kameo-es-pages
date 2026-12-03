@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN" data-page-lang="zh" data-langs="en zh" data-default-lang="en"
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'
+      data-language-paths='{"en":"../../en/projections/","zh":"./"}'>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="使用 chrono-kameo-es v0.4.3 补回 MongoDB 查询文档、验证版本保护并重建 Elasticsearch 索引。">
+  <link rel="alternate" hreflang="en" href="../../en/projections/">
+  <link rel="alternate" hreflang="zh-CN" href="../../zh/projections/">
+  <title>投影与重建订单查询 · chrono-kameo-es</title>
+  <link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../../assets/tokens.css">
+  <link rel="stylesheet" href="../../../site-theme.css">
+  <script src="../../../assets/site.js"></script>
+</head>
+<body class="developer">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+      <nav aria-label="指南导航">
+        <a href="../">开发者中心</a>
+        <a href="#reconcile">MongoDB</a>
+        <a href="#rebuild">Elasticsearch</a>
+        <a class="language" lang="en" hreflang="en" data-lang-set="en" href="../../en/projections/">English</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="intro">
+        <p class="context">版本化投影 <span>/</span> <a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3">v0.4.3</a></p>
+        <h1 id="hero-title">投影与重建订单查询</h1>
+        <p class="lede">补回漏投的订单，用游标分页查询已发货订单，再从已提交状态重建搜索索引并切换读侧。</p>
+        <div class="actions">
+          <a class="primary" href="#reconcile">补回漏投的订单</a>
+          <a class="secondary" href="#rebuild">重建搜索索引</a>
+        </div>
+      </div>
+      <figure class="trace">
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>演练流</strong><code>order/missed</code></figcaption>
+        <div class="trace-body">
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>事件日志</small><b>已提交订单</b></div><span class="revision">版本 1</span></div>
+          <div class="trace-node event"><i aria-hidden="true"></i><div><small>Journal::project</small><b>恢复并映射字段</b></div></div>
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>查询文档</small><b>保留更高版本</b></div></div>
+        </div>
+        <div class="trace-foot"><span aria-hidden="true">↳</span><code>orderSummary · shipped = true</code></div>
+      </figure>
+    </section>
+
+    <section class="chapter" id="reconcile" aria-labelledby="reconcile-title">
+      <div class="chapter-head"><h2 id="reconcile-title">补回漏投的订单</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">订单示例源码 ↗</a></div>
+      <div class="split">
+        <div class="explanation"><h3>提交两笔订单</h3><p>准备 v0.4.3 检出、本地 MongoDB、<code>mongosh</code> 和一个空的 <code>orders_projection_demo</code> 数据库。为 <code>first</code> 发货并生成投影，再为 <code>missed</code> 发货并保留待投影状态，以模拟事件提交后投影进程退出。 <a href="../#quickstart">检出命令 ↗</a></p></div>
+        <div class="terminal">
+          <div class="file-head"><span>提交两笔订单并投影一笔</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="提交两笔订单并投影一笔"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/orders_projection_demo
+export EVENT_STORE_PROVIDER=mongo ORDER_WRITE_MODE=durable
+cargo run --locked --example order -- ship first
+cargo run --locked --example order -- project first
+cargo run --locked --example order -- ship missed
+mongosh --quiet "$MONGODB_URI" --eval 'print(EJSON.stringify(db.orderSummary.distinct("_id")))'</code></pre>
+          <div class="output"><span>预期输出</span><samp>Accepted revision 1<br>Projected revision 1<br>Accepted revision 1<br>["first"]</samp></div>
+        </div>
+      </div>
+      <div class="split install">
+        <div class="explanation"><h3>根据流绑定补投</h3><p><code>reconcile</code> 扫描 <code>stateSnapshots</code> 中的 <code>order/</code> 流绑定，并打开每条流所绑定的事件库。两种事件库的绑定都保存在 MongoDB。若流绑定到 Redis，把 <code>REDIS_URL</code> 设为写入时连接的 Redis。Journal 从最新快照和后续事件恢复订单。版本 0 不生成文档。</p><p>扫描中途失败时，修好对应的存储或文档后重跑。扫描从头开始，目标中已有同版本或更高版本的文档会被保留。线上持续为并发提交投递投影任务，或再扫描一轮覆盖上次漏过的流。</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>执行补投并查询集合</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="执行补投并查询集合"><code>cargo run --locked --example order -- reconcile
+mongosh --quiet "$MONGODB_URI" --eval '
+  print(EJSON.stringify(db.orderSummary.find().sort({_id: 1}).toArray()))
+'</code></pre>
+          <div class="output"><span>预期输出</span><samp>Reconciled 2 orders<br>[{"_id":"first","shipped":true,"revision":1},{"_id":"missed","shipped":true,"revision":1}]</samp></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="pagination" aria-labelledby="pagination-title">
+      <div class="chapter-head"><h2 id="pagination-title">分页查询已发货订单</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs#L106-L129">索引定义 ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>示例会创建 <code>{shipped: 1, _id: 1}</code>。将索引首字段固定为 <code>true</code>，按 <code>_id</code> 排序，用上一页的末尾 ID 作为下一页的开区间下界。演练中每页一条，并用 <code>hint</code> 指定索引。缺少该索引时查询会报错。</p><p>示例中的 ID 是字符串。保存或传递游标时，沿用 ID 类型、筛选条件和排序规则。后续页读取查询当时的集合状态。业务若要求分页期间结果集固定，请使用一致的快照。</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>使用复合索引查询</span><span>Shell · mongosh</span></div>
+          <pre tabindex="0" aria-label="使用复合索引查询"><code>mongosh --quiet "$MONGODB_URI" --eval '
+  const shipped = {shipped: true};
+  const index = {shipped: 1, _id: 1};
+  const firstPage = db.orderSummary.find(shipped)
+    .sort({_id: 1}).hint(index).limit(1).toArray();
+  const after = firstPage[0]._id;
+  const nextPage = db.orderSummary.find({...shipped, _id: {$gt: after}})
+    .sort({_id: 1}).hint(index).limit(1).toArray();
+  print(EJSON.stringify(firstPage.map(order =&gt; order._id)));
+  print(EJSON.stringify(nextPage.map(order =&gt; order._id)));
+'</code></pre>
+          <div class="output"><span>预期输出</span><samp>["first"]<br>["missed"]</samp></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="stale-retry" aria-labelledby="stale-title">
+      <div class="chapter-head"><h2 id="stale-title">重试乱序任务</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/tests.rs#L923-L954">MongoDB 合同测试 ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>仅当传入版本严格大于现有版本时，<code>MongoProjection::put</code> 才会替换文档。它按 <code>_id</code> 在服务端执行比较并更新。正式版的测试先清理事件日志，再投影版本 2 的库存，数量为 7。随后提交版本 1、数量为 2 的旧投影，断言索引查询仍返回数量为 7 的记录。</p><p>重试时沿用相同的文档 ID 和已提交的流版本。需要以同一版本应用新的字段映射时，重建到新的目标。</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>运行 MongoDB 合同测试</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="运行 MongoDB 合同测试"><code>TEST_MONGODB_URI="$MONGODB_URI" cargo test --locked --lib \
+  mongo_index_can_rebuild_after_compaction_and_ignore_late_updates -- --ignored</code></pre>
+          <div class="output"><span>预期输出</span><samp>test result: ok. 1 passed; 0 failed</samp></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="rebuild" aria-labelledby="rebuild-title">
+      <div class="chapter-head"><h2 id="rebuild-title">重建 Elasticsearch 索引</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/projection.rs#L36">Elasticsearch 适配器源码 ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>在 <code>127.0.0.1:9200</code> 启动 <a href="https://www.elastic.co/downloads/past-releases/elasticsearch-8-17-4">Elasticsearch 8.17.4 沙盒</a>，让本地演练可通过 HTTP 访问。使用尚未占用的索引名，并安装 <code>jq</code>。演练沿用 MongoDB 里的两条订单流。在检出的 <code>examples/order.rs</code> 里，找到 <code>run</code> 的 <code>match</code>，把以下分支放到兜底分支之前。运行示例时启用 <code>elasticsearch</code> feature。</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>添加 index-order 分支</span><span>Rust</span></div>
+          <pre tabindex="0" aria-label="添加 index-order 分支"><code>#[cfg(feature = "elasticsearch")]
+("index-order", Some(index), Some(id)) =&gt; {
+    use chrono_kameo_es::projection::elastic::ElasticsearchProjection;
+
+    let id = id.as_str();
+    let journal = order_journal(&amp;database().await?, id, &amp;settings)?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let target = ElasticsearchProjection::new(http, index.parse()?)?;
+    let revision = journal
+        .project::&lt;Order&gt;(&amp;target, id, |order| json!({"shipped": order.shipped}))
+        .await?;
+    println!("Indexed revision {}", require_projected_revision(revision)?);
+}</code></pre>
+        </div>
+      </div>
+      <div class="split install">
+        <div class="explanation"><p>用显式映射建立当前索引和替换索引。演练已知两个订单 ID，每次调用直接从 Journal 重建文档。<code>ElasticsearchProjection</code> 将流版本作为外部版本，把版本冲突作为成功并保留原文档。连接受保护的集群时，应在客户端配置 TLS 和认证。 <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/tests.rs#L1148-L1189">Elasticsearch 版本与搜索合同 ↗</a></p></div>
+        <div class="terminal">
+          <div class="file-head"><span>构建独立索引</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="构建独立索引"><code>export ES_URL=http://127.0.0.1:9200
+build_index() {
+  local index="$1"
+  curl -fsS -o /dev/null -X PUT -H 'Content-Type: application/json' "$ES_URL/$index" \
+    -d '{"mappings":{"properties":{"shipped":{"type":"boolean"},"revision":{"type":"long"}}}}'
+  for id in first missed; do
+    cargo run --locked --features elasticsearch --example order -- \
+      index-order "$ES_URL/$index" "$id"
+  done
+}
+build_index orders-v1
+curl -fsS -o /dev/null -X PUT "$ES_URL/orders-v1/_alias/orders-read"
+build_index orders-v2</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="cutover" aria-labelledby="cutover-title">
+      <div class="chapter-head"><h2 id="cutover-title">切换搜索读侧</h2><a href="https://www.elastic.co/docs/manage-data/data-store/aliases">Elasticsearch 别名 API ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>刷新替换索引，核对搜索返回的 ID 和版本。确认一致后，用一次 aliases 请求切换 <code>orders-read</code>。读取别名指向的索引，再通过别名执行同一个搜索。</p></div>
+        <div>
+          <div class="terminal">
+          <div class="file-head"><span>刷新并核对替换索引</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="刷新并核对替换索引"><code>curl -fsS -o /dev/null -X POST "$ES_URL/orders-v2/_refresh"
+curl -fsS "$ES_URL/orders-v2/_search?q=shipped:true" |
+  jq -c '[.hits.hits[] | {id: ._id, revision: ._source.revision}] | sort_by(.id)'</code></pre>
+          <div class="output"><span>预期输出</span><samp>[{"id":"first","revision":1},{"id":"missed","revision":1}]</samp></div>
+        </div>
+          <div class="install">
+            <div class="terminal">
+          <div class="file-head"><span>移动读别名并验证搜索</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="移动读别名并验证搜索"><code>curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' "$ES_URL/_aliases" -d '{
+  "actions": [
+    {"remove":{"index":"orders-v1","alias":"orders-read","must_exist":true}},
+    {"add":{"index":"orders-v2","alias":"orders-read"}}
+  ]
+}'
+curl -fsS "$ES_URL/_alias/orders-read" | jq -c 'keys'
+curl -fsS "$ES_URL/orders-read/_search?q=shipped:true" |
+  jq -c '[.hits.hits[] | {id: ._id, revision: ._source.revision}] | sort_by(.id)'</code></pre>
+          <div class="output"><span>预期输出</span><samp>["orders-v2"]<br>[{"id":"first","revision":1},{"id":"missed","revision":1}]</samp></div>
+        </div>
+          </div>
+        </div>
+      </div>
+      <div class="explanation install">
+        <h3>协调线上写入与切换</h3>
+        <p>创建新的具体索引，从应用的权威清单枚举全部流，用同一套映射逐一调用 <code>Journal::project</code>。有多个后端时，沿用每条流保存的事件库绑定。将新提交持续投影到两个索引，或暂停接收业务命令，排空待投影工作并确认替换索引已追上。</p>
+        <p>刷新后比对数量、ID、版本与代表性查询。切换读别名，把后续投影指向替换索引，并在回滚窗口内保留旧索引。如果旧索引停止接收写入，回切读侧前先补齐它。</p>
+        <p>Elasticsearch 搜索在刷新后可见。适配器按文档 ID 和版本确认索引写入。需要即时确认新命令或执行权限判断时，请读取命令结果或权威存储。 <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/README.md#构建查询投影">投影合同 ↗</a></p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="../#modes">写入模式</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/3">报告文档问题 ↗</a>
+  </footer>
+</body>
+</html>

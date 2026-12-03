@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN" data-page-lang="zh" data-langs="en zh" data-default-lang="en"
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'
+      data-language-paths='{"en":"../../en/write-behind/","zh":"./"}'>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="使用 chrono-kameo-es v0.4.3 选择队列、交接单写者，并恢复中断的订单。">
+  <link rel="alternate" hreflang="en" href="../../en/write-behind/">
+  <link rel="alternate" hreflang="zh-CN" href="./">
+  <title>写回队列恢复 · chrono-kameo-es</title>
+  <link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../../assets/tokens.css">
+  <link rel="stylesheet" href="../../../site-theme.css">
+  <script src="../../../assets/site.js"></script>
+</head>
+<body class="developer">
+  <a class="skip-link" href="#main">跳转到正文</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+      <nav aria-label="指南导航">
+        <a href="../">开发者中心</a>
+        <a href="#handoff">交接写者</a>
+        <a href="#redis-drill">恢复 Redis 队列中的订单</a>
+        <a class="language" lang="en" hreflang="en" data-lang-set="en" href="../../en/write-behind/">English</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <p class="context"><a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3">v0.4.3</a></p>
+        <h1 id="hero-title">写回队列恢复</h1>
+        <p class="lede">每条流由一个写者负责。先确定命令可以在哪一步返回成功，再演练下一任写者如何在接单前恢复待写事件。</p>
+        <div class="actions">
+          <a class="primary" href="#redis-drill">恢复 Redis 队列中的订单 <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#queue-contracts">选择队列 <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <figure class="trace">
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>写回路径</strong></figcaption>
+        <div class="trace-body">
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>调用方 · Entity::execute</small><b>队列确认入队</b></div></div>
+          <div class="trace-node event"><i aria-hidden="true"></i><div><small>后台写者 · EventStore</small><b>日志确认追加</b></div></div>
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>后台写者 · WriteQueue</small><b>队列确认消费</b></div></div>
+        </div>
+        <div class="trace-foot"><span aria-hidden="true">↳</span><code>Entity::flush() 可以返回</code></div>
+      </figure>
+    </section>
+    <section class="chapter" id="queue-contracts" aria-labelledby="queue-title">
+      <div class="chapter-head"><h2 id="queue-title">选择队列</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/queue/mod.rs">上游队列合同 ↗</a></div>
+      <p class="section-intro">队列与 <code>EventStore</code>、<code>StateStore</code> 分开选择。下文演练用 MongoDB 保存事件和快照。所有队列达到容量上限时都会拒绝新命令。在配置的等待队列容量之外，最多还有一条正在写入的事件。</p>
+      <div class="modes">
+        <article>
+          <code class="mode-name">memory</code>
+          <h3>有界内存</h3>
+          <p><strong>命令成功。</strong> 本地状态已推进，事件进入该进程的先入先出队列。</p>
+          <p><strong>重启。</strong> 新写者从日志恢复。旧进程尚未写入的事件会丢失。</p>
+          <p><strong>前置条件。</strong> 省略 <code>WRITE_QUEUE_PROVIDER</code> 时，订单示例使用内存队列，事件和快照仍按各自的存储配置保存。</p>
+        </article>
+        <article>
+          <code class="mode-name">redis</code>
+          <h3>Redis Streams</h3>
+          <p><strong>命令成功。</strong> Redis 确认 <code>XADD</code> 已在本机和配置要求的副本上完成 AOF 刷盘。</p>
+          <p><strong>重启。</strong> 复用原 stream。用 <code>WAITAOF</code> 确认首次读取所反映的旧删除已持久化，再处理待写事件。日志确认后，写者执行 <code>XDEL</code> 并等待刷盘。</p>
+          <p><strong>前置条件。</strong> 使用 Redis 7.2+，启用 AOF 并采用 <code>noeviction</code>。设置 <code>WRITE_QUEUE_REDIS_URL</code>。需副本确认时设置 <code>WRITE_QUEUE_REDIS_AOF_REPLICAS</code>。允许对 <code>chrono:confirm:chrono:write-queue:v1:*</code> 执行 <code>SET</code>。故障切换时提升包含已确认写入的副本。</p>
+        </article>
+        <article>
+          <code class="mode-name">kafka</code>
+          <h3>Kafka</h3>
+          <p><strong>命令成功。</strong> 幂等生产者收到 <code>acks=all</code> 确认。</p>
+          <p><strong>重启。</strong> 复用分区和消费组。日志确认事件后，写者提交下一位点。</p>
+          <p><strong>前置条件。</strong> 启用 <code>kafka</code> Cargo feature，并为每条流预先创建专属分区。设置 <code>WRITE_QUEUE_KAFKA_BROKERS</code>、<code>WRITE_QUEUE_KAFKA_TOPIC</code>、<code>WRITE_QUEUE_KAFKA_PARTITION</code> 和 <code>WRITE_QUEUE_KAFKA_GROUP</code>。采用 <code>cleanup.policy=delete</code>，关闭日志压缩。根据故障和最长停机窗口配置复制因子、最少同步副本、日志保留和消费组位点保留。</p>
+        </article>
+      </div>
+    </section>
+    <section class="chapter" id="handoff" aria-labelledby="handoff-title">
+      <div class="chapter-head"><h2 id="handoff-title">交接写者</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/entity.rs">Entity 实现 ↗</a></div>
+      <ol class="road">
+        <li><h3>停止接单。</h3><p>从旧写者的路由上移除该流，等待已接手的命令处理器结束。记录流 ID、存储和队列标识。</p></li>
+        <li><h3>排空旧写者。</h3><p>等待旧句柄的 <code>flush().await</code> 成功。它覆盖该句柄最后一次接受的版本，直至对应事件得到日志追加与队列消费确认。</p></li>
+        <li><h3>等待旧写者退出。</h3><p>停止 actor 和进程，或以部署已有的机制确保旧写者无法继续写入。确认旧写者已停止后，再将该流交给新写者。</p></li>
+        <li><h3>先恢复，再接单。</h3><p>用同一个日志和队列调用 <code>Entity::write_behind_with_queue</code>。构造过程先恢复快照和日志，逐条核对重投记录与已确认事件，再按顺序追加并确认待写事件。构造成功后恢复路由。</p></li>
+      </ol>
+      <p class="note">入队、追加或消费确认结果未知时，保持该流暂停。停止旧写者后用原队列重新打开，依据保留的回执与事件日志核对错误。更换队列或切换持久化优先模式前，先确认排空成功、旧写者已退出。应用负责维护每条流的独占写入权。</p>
+    </section>
+    <section class="chapter" id="redis-drill" aria-labelledby="redis-title">
+      <div class="chapter-head"><h2 id="redis-title">恢复 Redis 队列中的订单</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">订单示例源代码 ↗</a></div>
+      <div class="explanation">
+        <h3>启动隔离服务</h3>
+        <p>在 v0.4.3 的检出目录中，使用未启用 <code>set -e</code> 的 POSIX 兼容 shell。准备 MongoDB 7.x、<code>mongosh</code> 和 Redis 7.2+。命令会在本地 27018 和 6380 端口启动两个全新服务。MongoDB 测试命令仅用于这次隔离演练。</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>启动隔离服务</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="启动隔离服务"><code>RECOVERY_DATA=$(mktemp -d)
+mkdir "$RECOVERY_DATA/mongo" "$RECOVERY_DATA/redis"
+mongod --dbpath "$RECOVERY_DATA/mongo" --port 27018 \
+  --bind_ip 127.0.0.1 --setParameter enableTestCommands=1 \
+  --fork --logpath "$RECOVERY_DATA/mongod.log" \
+  --pidfilepath "$RECOVERY_DATA/mongod.pid"
+redis-server --dir "$RECOVERY_DATA/redis" --port 6380 --bind 127.0.0.1 \
+  --appendonly yes --appendfsync always --maxmemory-policy noeviction \
+  --daemonize yes --logfile "$RECOVERY_DATA/redis.log"
+export MONGODB_URI=mongodb://127.0.0.1:27018/write_recovery
+export EVENT_STORE_PROVIDER=mongo STATE_STORE_PROVIDER=mongo
+export ORDER_WRITE_MODE=write_behind WRITE_QUEUE_PROVIDER=redis
+export WRITE_QUEUE_REDIS_URL=redis://127.0.0.1:6380
+export WRITE_QUEUE_REDIS_AOF_REPLICAS=0
+QUEUE_KEY=chrono:write-queue:v1:write_recovery/order/handoff-42</code></pre>
+      </div>
+      <p class="note">等 <code>$RECOVERY_DATA/redis.log</code> 出现 <code>Ready to accept connections</code>，再执行 <code>redis-cli -p 6380 ping</code> 并确认返回 <code>PONG</code>。</p>
+      <div class="explanation">
+        <h3>中断第一次追加</h3>
+        <p>让 MongoDB 拒绝下一次 <code>update</code>。写者正常打开，Redis 保留入队的事件。日志追加失败后，订单进程退出。CLI 在自己的 <code>flush()</code> 成功后才打印 <code>Accepted revision 1</code>。本次失败后，事件仍待写入。</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>中断第一次追加</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="中断第一次追加"><code>mongosh --quiet "$MONGODB_URI" --eval '
+  const result = db.adminCommand({
+    configureFailPoint: "failCommand", mode: {times: 1},
+    data: {failCommands: ["update"], errorCode: 2}
+  })
+  if (result.ok !== 1) throw new Error("Could not enable failCommand")' &amp;&amp; \
+cargo run --locked --example order -- ship handoff-42
+printf 'Exit status: %s\n' "$?"
+
+redis-cli -p 6380 XLEN "$QUEUE_KEY"
+redis-cli -p 6380 XRANGE "$QUEUE_KEY" - + COUNT 1
+mongosh --quiet "$MONGODB_URI" --eval 'print(db.eventStreams.countDocuments({}))'</code></pre>
+      </div>
+      <p class="note"><strong>预期结果.</strong> 进程以状态码 1 退出。<code>XLEN</code> 返回 <code>1</code>，<code>XRANGE</code> 显示一条版本为 <code>1</code> 的记录。MongoDB 事件集合有 <code>0</code> 个文档。</p>
+      <div class="explanation">
+        <h3>重新打开同一条流</h3>
+        <p>新进程打开同一条流，先排空待写事件，再处理 <code>ship</code>。故障只触发一次。使用原订单 ID、数据库和 Redis 队列。</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>重新打开同一条流</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="重新打开同一条流"><code>cargo run --locked --example order -- ship handoff-42
+printf 'Exit status: %s\n' "$?"
+redis-cli -p 6380 XLEN "$QUEUE_KEY"
+cargo run --locked --example order -- project handoff-42
+mongosh --quiet "$MONGODB_URI" --eval '
+  print(EJSON.stringify(db.orderSummary.findOne({_id: "handoff-42"})))'</code></pre>
+      </div>
+      <p class="note"><strong>预期结果.</strong> <code>ship</code> 以状态码 1 退出并报告 <code>already shipped</code>。<code>XLEN</code> 返回 <code>0</code>。<code>project</code> 打印 <code>Projected revision 1</code>，生成的文档中 <code>shipped</code> 为 <code>true</code>，版本为 <code>1</code>。</p>
+      <div class="explanation">
+        <h3>停止演练服务</h3>
+        <p>如需复用这两个服务执行下一节的合同测试，请跑完测试后再停止它们。</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>停止演练服务</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="停止演练服务"><code>redis-cli -p 6380 SHUTDOWN
+kill -TERM "$(cat "$RECOVERY_DATA/mongod.pid")"</code></pre>
+      </div>
+    </section>
+    <section class="chapter" id="kafka-drill" aria-labelledby="kafka-title">
+      <div class="chapter-head"><h2 id="kafka-title">验证 Kafka 队列</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/queue/tests.rs">固定标签的队列测试 ↗</a></div>
+      <p class="section-intro">保持演练的 MongoDB 和启用 AOF 的 Redis 运行。在 9092 端口启动一套临时 Kafka broker，允许测试用户创建 topic。v0.4.3 的合同测试会创建临时流。事件日志追加版本 1 后，测试断开第一个队列客户端，此时版本 1 和 2 都仍待确认。</p>
+      <div class="terminal">
+        <div class="file-head"><span>验证 Kafka 队列</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="验证 Kafka 队列"><code>export TEST_MONGODB_URI="$MONGODB_URI"
+export TEST_REDIS_URL="$WRITE_QUEUE_REDIS_URL"
+export TEST_KAFKA_BROKERS=127.0.0.1:9092
+cargo test --locked --lib redis_queue_recovers_into_both_event_stores -- --ignored
+cargo test --locked --features kafka --lib kafka_queue_recovers_into_redis -- --ignored</code></pre>
+      </div>
+      <p class="note">新写者核对版本 1、追加版本 2，再接受版本 3。测试核对恢复出的累计值为 14、版本为 3、队列无待确认记录，以及重投时载荷不匹配的记录仍留在队列。</p>
+      <p class="note">若 Kafka 消费组没有已保存的位点，且分区仍从位点 0 开始保留，恢复可以从头读取。若所需位点已超出保留区间，先停止恢复，根据消费组备份找回经核实的下一位点，再重新打开。 <a href="https://github.com/ChronoAIProject/chrono-kameo-es/actions/runs/46989959552/job/143853992608">v0.4.3 四服务 CI 结果 ↗</a></p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">报告文档问题 ↗</a>
+  </footer>
+</body>
+</html>

@@ -5,10 +5,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Run the Rust order example, compare write modes and build a query projection with chrono-kameo-es v0.3.0.">
+  <meta name="description" content="Official chrono-kameo-es developer center. Run the Rust order example and find storage, recovery, projection and API guides for v0.4.3.">
   <link rel="alternate" hreflang="en" href="../en/">
   <link rel="alternate" hreflang="zh-CN" href="../zh/">
-  <title>chrono-kameo-es · Developer guide</title>
+  <title>chrono-kameo-es · Developer center</title>
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../../assets/tokens.css">
   <link rel="stylesheet" href="../../site-theme.css">
   <script src="../../assets/site.js"></script>
@@ -18,11 +19,12 @@
   <header class="bar">
     <div class="wrap bar-inner">
       <a class="brand" href="./"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
-      <nav aria-label="Site navigation">
+      <nav aria-label="Developer center">
         <a href="#quickstart">Quickstart</a>
-        <a href="#modes">Write modes</a>
-        <a href="#roadmap">Roadmap</a>
-        <a class="source" href="https://github.com/ChronoAIProject/chrono-kameo-es">GitHub ↗</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#reference">API</a>
+        <a href="#production">Production</a>
+        <a class="source" href="https://github.com/ChronoAIProject/chrono-kameo-es">GitHub <span aria-hidden="true">↗</span></a>
         <a class="language" lang="zh-CN" hreflang="zh-CN" data-lang-set="zh" href="../zh/">中文</a>
       </nav>
     </div>
@@ -30,72 +32,129 @@
   <main id="main" class="wrap">
     <section class="hero" aria-labelledby="hero-title">
       <div class="intro">
-        <p class="context">Rust <span>/</span> Kameo <span>/</span> <a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/v0.3.0">v0.3.0</a></p>
-        <h1 id="hero-title">Event sourcing<br>developer guide<span aria-hidden="true">.</span></h1>
-        <p class="lede">Ship an order and follow the change from command to query. See when the event is recorded, what survives a restart and when readers can see it.</p>
-        <div class="actions"><a class="primary" href="#quickstart">Ship your first order <span aria-hidden="true">↓</span></a><a class="secondary" href="#modes">Choose a write mode <span aria-hidden="true">→</span></a></div>
+        <p class="context"><a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3">v0.4.3</a> <span aria-hidden="true">/</span> 0.4.x LTS</p>
+        <h1 id="hero-title">Event sourcing for Rust services</h1>
+        <p class="lede">Build Kameo services that persist domain events, recover state and project data for queries. Choose when a command returns success and what survives a restart.</p>
+        <div class="actions">
+          <a class="primary" href="#quickstart">Run the order example <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#modes">Compare write modes <span aria-hidden="true">→</span></a>
+        </div>
       </div>
       <figure class="trace">
-        <figcaption><span class="signal" aria-hidden="true"></span><strong>Durable write</strong><code>order/42</code></figcaption>
-        <div class="trace-body">
-          <div class="trace-node"><i aria-hidden="true"></i><div><small>Command · OrderActor</small><b>Ship</b></div></div>
-          <div class="trace-node event"><i aria-hidden="true"></i><div><small>Event · Journal</small><b>Event::Shipped</b></div><span class="revision">rev 1</span></div>
-          <div class="trace-node"><i aria-hidden="true"></i><div><small>State · Order</small><b>shipped = true</b></div></div>
-        </div>
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>Durable order write</strong><code>order/42</code></figcaption>
+        <ol class="trace-body">
+          <li class="trace-node"><i aria-hidden="true"></i><div><small>Kameo message</small><b>Ship</b></div></li>
+          <li class="trace-node event"><i aria-hidden="true"></i><div><small>Journal append</small><b>Event::Shipped</b></div><span class="revision">rev 1</span></li>
+          <li class="trace-node"><i aria-hidden="true"></i><div><small>State applied</small><b>shipped = true</b></div></li>
+        </ol>
         <div class="trace-foot"><span aria-hidden="true">↳</span><code>Accepted revision 1</code></div>
       </figure>
     </section>
 
     <section class="chapter" id="quickstart" aria-labelledby="quick-title">
-      <div class="chapter-head"><h2 id="quick-title">Ship your first order</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/examples/order.rs">Order example source ↗</a></div>
+      <div class="chapter-head"><h2 id="quick-title">Run your first order</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">Order example source ↗</a></div>
       <div class="split">
-        <div class="explanation"><h3>Start in memory</h3><p>Install Git, rustup and the build tools for your platform. Check out the release tag to use the repository’s pinned Rust 1.97.0 toolchain and Cargo.lock. Memory mode runs without a database.</p><p>The example starts an order actor, accepts a shipping command and returns the revision of its first event. Each run starts a new in-memory order.</p></div>
+        <div class="explanation"><h3>Start in memory</h3><p>Use Git, rustup and your platform’s Rust build tools. The tagged checkout selects Rust 1.97.0 and carries its own Cargo.lock. The zero-argument demo needs no services or environment variables.</p><p>The example sends a shipping message to a Kameo actor. Each run opens a fresh in-memory entity and accepts its first event at revision 1.</p></div>
         <div class="terminal">
-          <div class="file-head"><span>Run the example</span><span>Shell</span></div>
-          <pre tabindex="0" aria-label="Commands to run the order example"><code>git clone --branch v0.3.0 --depth 1 \
+          <div class="file-head"><span>Clone and run</span><span>Shell</span></div>
+          <pre tabindex="0"><code>git clone --branch v0.4.3 --depth 1 \
   https://github.com/ChronoAIProject/chrono-kameo-es.git
 cd chrono-kameo-es
-ORDER_WRITE_MODE=memory cargo run --locked --example order -- ship scratch</code></pre>
-          <div class="output"><span>Output</span> <samp>Accepted revision 1</samp></div>
+cargo run --locked --example order</code></pre>
+          <div class="output"><span>Output</span><samp>In-memory demo (state is discarded on exit)<br>Accepted revision 1</samp></div>
         </div>
       </div>
-      <details class="install"><summary>Add this release to your Cargo project</summary><pre tabindex="0"><code>cargo add chrono-kameo-es --git https://github.com/ChronoAIProject/chrono-kameo-es --tag v0.3.0</code></pre></details>
+      <details class="install">
+        <summary>Add the library to your Cargo project</summary>
+        <pre tabindex="0"><code>cargo add chrono-kameo-es --git https://github.com/ChronoAIProject/chrono-kameo-es --tag v0.4.3</code></pre>
+        <p>Commit Cargo.lock to pin the resolved Git revision. Add <code>--features kafka</code> or <code>--features elasticsearch</code> to <code>cargo add</code> for the corresponding integration.</p>
+      </details>
+    </section>
+
+    <section class="chapter" id="architecture" aria-labelledby="architecture-title">
+      <div class="chapter-head"><h2 id="architecture-title">How the pieces fit</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/docs/storage-contracts.md">Storage contracts ↗</a></div>
+      <p class="section-intro">Your Rust code defines commands, events and state transitions. A Kameo handler can own an <code>Entity&lt;A&gt;</code> and call <code>execute</code>. The crate exposes the persistence contracts independently of Kameo.</p>
+      <dl class="reference">
+        <div><dt>Decide and apply</dt><dd>A decision examines the current state and returns a domain event. <code>Aggregate::apply</code> updates state from the event. Keep both free of external effects because decisions can run again and events can be replayed.</dd></div>
+        <div><dt>Append by stream</dt><dd>A stream has an ordered sequence of revisions. The journal appends at the expected revision. Durable mode refreshes state and reevaluates when another writer wins.</dd></div>
+        <div><dt>Recover and checkpoint</dt><dd>The journal loads a snapshot and replays confirmed later events. Only prune history covered by a durable snapshot and, for write-behind, confirmed queue consumption. Keep event history if audits or future projections need it.</dd></div>
+        <div><dt>Project to a read model</dt><dd>An application-owned job restores the stream and maps state to a document. The target compares revisions. Dispatch, retry, enumeration and reader cutover belong to the application.</dd></div>
+      </dl>
     </section>
 
     <section class="chapter" id="modes" aria-labelledby="modes-title">
-      <div class="chapter-head"><h2 id="modes-title">Choose a write mode</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/src/entity.rs">Entity API ↗</a></div>
-      <p class="section-intro">All three modes use <code>execute</code>. Choose when your application can acknowledge a command and which events it needs to recover after a restart.</p>
+      <div class="chapter-head"><h2 id="modes-title">Choose a write mode</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/entity.rs">Entity implementation ↗</a></div>
+      <p class="section-intro">All three modes use <code>execute</code>. Their success and recovery boundaries differ.</p>
       <div class="modes">
-        <article><code class="mode-name">memory</code><h3>In memory</h3><p>The command returns after updating local state. The stream disappears on restart. Use this mode for temporary sessions or state you can rebuild.</p><code class="api">Entity::memory()</code></article>
-        <article><code class="mode-name">write_behind</code><h3>Write-behind</h3><p>A single writer updates local state and returns once the queue acknowledges the event. Pending events in the default in-memory queue can be lost on restart. Use <code>flush()</code> to wait for the journal append and queue acknowledgement.</p><code class="api">Entity::write_behind(…)</code></article>
-        <article><code class="mode-name">durable</code><h3>Durable-first</h3><p>The command returns after appending at the expected revision and applying the event. Recovery loads the snapshot and replays later events. If two replicas write the same order, a revision conflict triggers a new decision against the updated state.</p><code class="api">Entity::open(…)</code></article>
+        <article><h3>In memory</h3><p>Success follows the local state change. The process owns the whole stream and exiting discards it.</p><code class="api">Entity::memory()</code></article>
+        <article><h3>Write-behind</h3><p>Success follows queue admission and local state update. One writer owns the stream. <code>flush()</code> waits for the journal append and queue acknowledgement. The default memory queue loses pending events on process exit.</p><code class="api">Entity::write_behind(…)</code></article>
+        <article><h3>Durable-first</h3><p>Success follows a confirmed append and local state update. On an uncertain append, restore before deciding whether to retry. Snapshots and the confirmed log survive under the configured storage policy.</p><code class="api">Entity::open(…)</code></article>
       </div>
-      <p class="note">Choose the write queue independently of the event store. Redis Streams and Kafka have different persistence, replication and recovery requirements. <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/README.md">Compare stores and queues ↗</a></p>
+      <h3>Choose backends and Cargo features</h3>
+      <dl class="reference">
+        <div><dt>Journal and snapshots</dt><dd><code>Journal::mongo</code> uses MongoDB for both. Writes request majority and journal acknowledgement. Size limits apply to serialized events and snapshots.</dd></div>
+        <div><dt>Redis event log</dt><dd><code>providers</code> accepts <code>EVENT_STORE_PROVIDER=redis</code> and <code>REDIS_URL</code>. Snapshots stay in MongoDB. Use Redis 7.2 or later with AOF and <code>noeviction</code>, and promote a replica that contains confirmed writes.</dd></div>
+        <div><dt>Write-behind queue</dt><dd>Choose queue and journal independently. Memory is built in. Redis Streams requires AOF confirmation. Kafka needs the <code>kafka</code> Cargo feature and a dedicated partition per stream.</dd></div>
+        <div><dt>Read store</dt><dd>MongoDB handles indexed filters and cursor pagination. For full-text search or aggregations, enable the <code>elasticsearch</code> Cargo feature and provide an HTTP client and concrete index URL.</dd></div>
+      </dl>
     </section>
 
     <section class="chapter" id="projection" aria-labelledby="projection-title">
-      <div class="chapter-head"><h2 id="projection-title">Project an order into a query document</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.3.0/src/projection.rs">ProjectionStore API ↗</a></div>
+      <div class="chapter-head"><h2 id="projection-title">Persist and project an order</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/projection.rs">Projection implementation ↗</a></div>
       <div class="split">
-        <div class="explanation"><h3>Persist the order, then project it</h3><p>Start a local MongoDB instance. From the checkout, run the commands with a fresh order ID. A second shipping attempt returns <code>already shipped</code>. The projection writes the order state and its revision to the <code>orderSummary</code> collection.</p><p>Projection updates are versioned. Your application delivers projection jobs and retries failures. Read the authoritative order state when you need immediate confirmation of shipment.</p></div>
+        <div class="explanation"><h3>Use a fresh MongoDB database</h3><p>Start MongoDB on port 27017 and run these commands in the tagged checkout. A second <code>ship 42</code> returns <code>already shipped</code>.</p><p>The projection stores the order state and revision in <code>orderSummary</code>. Use the command result or authoritative state for immediate confirmation.</p></div>
         <div class="terminal">
           <div class="file-head"><span>Write and project</span><span>Shell · MongoDB</span></div>
-          <pre tabindex="0" aria-label="Commands to persist and project the order"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/orders_demo
+          <pre tabindex="0"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/orders_demo
 ORDER_WRITE_MODE=durable cargo run --locked --example order -- ship 42
 cargo run --locked --example order -- project 42</code></pre>
-          <div class="output"><span>Output</span> <samp>Accepted revision 1<br>Projected revision 1</samp></div>
+          <div class="output"><span>Output</span><samp>Accepted revision 1<br>Projected revision 1</samp></div>
         </div>
       </div>
     </section>
 
+    <section class="chapter" id="reference" aria-labelledby="reference-title">
+      <div class="chapter-head"><h2 id="reference-title">API reference</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/v0.4.3">Browse the tagged source ↗</a></div>
+      <p class="section-intro">Find the relevant public contract and its implementation at the same version as the examples.</p>
+      <dl class="reference">
+        <div><dt><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/entity.rs"><code>Entity</code>, <code>CommandError</code></a></dt><dd>Open an entity, execute domain decisions, distinguish rejected commands from storage errors and flush buffered writes.</dd></div>
+        <div><dt><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/journal.rs"><code>Aggregate</code>, <code>Journal</code>, <code>ReplayError</code>, <code>Versioned</code></a></dt><dd>Define domain transitions, append and restore a stream, save snapshots and identify the revision of an unreplayable event.</dd></div>
+        <div><dt><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/lib.rs"><code>EventStore</code>, <code>StateStore</code></a> · <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/providers.rs"><code>providers</code></a></dt><dd>Implement the ordered event log and durable snapshots, or select the bundled providers.</dd></div>
+        <div><dt><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/queue/mod.rs"><code>WriteQueue</code>, <code>queue::provider</code></a></dt><dd>Select a queue, check its admission and recovery contract, and confirm each delivery after durable append.</dd></div>
+        <div><dt><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/projection.rs"><code>ProjectionStore</code>, <code>MongoProjection</code>, <code>ElasticsearchProjection</code></a></dt><dd>Write versioned read documents from <code>Journal::project</code>. Enable <code>elasticsearch</code> for the Elasticsearch target.</dd></div>
+      </dl>
+      <details class="install">
+        <summary>Generate Rustdoc from the tagged checkout</summary>
+        <pre tabindex="0"><code>cargo doc --locked --no-deps --open</code></pre>
+        <p>Add <code>--all-features</code> to include optional APIs. Kafka builds librdkafka and requires CMake and an OpenSSL development setup.</p>
+      </details>
+    </section>
+
+    <section class="chapter" id="production" aria-labelledby="production-title">
+      <div class="chapter-head"><h2 id="production-title">Production guides</h2></div>
+      <div class="guide-grid">
+        <article><h3><a href="write-behind/">Recover a queue and hand off a writer</a></h3><p>Find pending events, drain the old writer and recover the stream before accepting new commands.</p></article>
+        <article><h3><a href="projections/">Rebuild a versioned projection</a></h3><p>Page through MongoDB results, verify stale retries and rebuild an Elasticsearch index before switching readers.</p></article>
+      </div>
+      <p class="note">Scale persistent writers across independent streams. Keep write-behind ownership exclusive per stream, and size pools and workers for the actual backend and backlog.</p>
+    </section>
+
     <section class="chapter" id="roadmap" aria-labelledby="road-title">
-      <div class="chapter-head"><h2 id="road-title">Site roadmap</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/milestones">View milestones ↗</a></div>
-      <ol class="road">
-        <li><div><span>Getting started</span><h3><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/1">Run an order and choose a write mode ↗</a></h3><p>Run the tagged order example, check the returned revision and find the acknowledgement and recovery guarantees for each mode.</p></div></li>
-        <li><div><span>Production guide · Writes</span><h3><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/2">Recover a queue and hand off a writer ↗</a></h3><p>Interrupt a write-behind process and check the pending events and recovered revision for the same order stream.</p></div></li>
-        <li><div><span>Production guide · Reads</span><h3><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/3">Rebuild a versioned projection ↗</a></h3><p>Retry an older projection, rebuild the index and verify query results after switching readers to it.</p></div></li>
-      </ol>
+      <div class="chapter-head"><h2 id="road-title">Releases, support and roadmap</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/README.md#04x-长期维护政策">Upstream LTS policy ↗</a></div>
+      <p class="section-intro">The 0.4.x line receives compatible fixes through 3 December 2027 at 00:00 UTC+8. To upgrade, change the Git tag, run <code>cargo update -p chrono-kameo-es</code>, and check Cargo.lock and recovery from representative snapshots and event logs before deploying.</p>
+      <ul class="resource-list">
+        <li><a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases">Release notes and available tags</a></li>
+        <li><a href="https://github.com/ChronoAIProject/chrono-kameo-es/issues/new?template=bug.yml">Report a library bug</a></li>
+        <li><a href="https://github.com/ChronoAIProject/chrono-kameo-es/security/advisories/new">Report a security issue privately</a></li>
+        <li><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/7">Website delivery roadmap</a></li>
+        <li><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/blob/main/CONTRIBUTING.md">Contribute to this site</a></li>
+      </ul>
+      <p class="note">In a library bug report, include the release tag, enabled features, backend versions, reproduction steps and expected and observed results.</p>
     </section>
   </main>
-  <footer class="wrap"><a class="brand" href="./"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a><a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">Report a documentation issue ↗</a></footer>
+  <footer class="wrap">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">Report a documentation issue ↗</a>
+  </footer>
 </body>
 </html>
