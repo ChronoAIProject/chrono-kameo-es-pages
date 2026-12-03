@@ -8,8 +8,8 @@ stylesheet = "site-theme.css"
 guide = "pages/developer/guide"
 
 [site.title]
-en = "chrono-kameo-es developer guide"
-zh = "chrono-kameo-es 开发者指南"
+en = "chrono-kameo-es developer center"
+zh = "chrono-kameo-es 开发者中心"
 
 [site.tagline]
 en = "Build event-sourced services with Rust and Kameo"

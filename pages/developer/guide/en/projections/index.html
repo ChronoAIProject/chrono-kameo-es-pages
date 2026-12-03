@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-page-lang="en" data-langs="en zh" data-default-lang="en"
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'
+      data-language-paths='{"en":"./","zh":"../../zh/projections/"}'>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Recover missing MongoDB query documents, verify revision guards and rebuild an Elasticsearch index with chrono-kameo-es v0.4.3.">
+  <link rel="alternate" hreflang="en" href="../../en/projections/">
+  <link rel="alternate" hreflang="zh-CN" href="../../zh/projections/">
+  <title>Project and rebuild order queries · chrono-kameo-es</title>
+  <link rel="stylesheet" href="../../../assets/tokens.css">
+  <link rel="stylesheet" href="../../../site-theme.css">
+  <script src="../../../assets/site.js"></script>
+</head>
+<body class="developer">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+      <nav aria-label="Guide navigation">
+        <a href="../">Developer center</a>
+        <a href="#reconcile">MongoDB</a>
+        <a href="#rebuild">Elasticsearch</a>
+        <a class="language" lang="zh-CN" hreflang="zh-CN" data-lang-set="zh" href="../../zh/projections/">中文</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="intro">
+        <p class="context">Versioned projections <span>/</span> <a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3">v0.4.3</a></p>
+        <h1 id="hero-title">Project and rebuild order queries</h1>
+        <p class="lede">Recover a missing order projection, page through shipped orders, and rebuild a search index from committed state before switching readers.</p>
+        <div class="actions">
+          <a class="primary" href="#reconcile">Reconcile missing orders</a>
+          <a class="secondary" href="#rebuild">Rebuild a search index</a>
+        </div>
+      </div>
+      <figure class="trace">
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>Lab stream</strong><code>order/missed</code></figcaption>
+        <div class="trace-body">
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Journal</small><b>Committed order</b></div><span class="revision">rev 1</span></div>
+          <div class="trace-node event"><i aria-hidden="true"></i><div><small>Journal::project</small><b>Restore and map fields</b></div></div>
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Query document</small><b>Keep newer revision</b></div></div>
+        </div>
+        <div class="trace-foot"><span aria-hidden="true">↳</span><code>orderSummary · shipped = true</code></div>
+      </figure>
+    </section>
+
+    <section class="chapter" id="reconcile" aria-labelledby="reconcile-title">
+      <div class="chapter-head"><h2 id="reconcile-title">Recover missing projections</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">Order example source ↗</a></div>
+      <div class="split">
+        <div class="explanation"><h3>Create two committed orders</h3><p>Use a v0.4.3 checkout, a local MongoDB server, <code>mongosh</code> and an empty <code>orders_projection_demo</code> database. Ship <code>first</code> and project it. Then ship <code>missed</code> and leave its projection pending to simulate a worker exit after the event commit. <a href="../#quickstart">Checkout commands ↗</a></p></div>
+        <div class="terminal">
+          <div class="file-head"><span>Commit two orders and project one</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="Commit two orders and project one"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/orders_projection_demo
+export EVENT_STORE_PROVIDER=mongo ORDER_WRITE_MODE=durable
+cargo run --locked --example order -- ship first
+cargo run --locked --example order -- project first
+cargo run --locked --example order -- ship missed
+mongosh --quiet "$MONGODB_URI" --eval 'print(EJSON.stringify(db.orderSummary.distinct("_id")))'</code></pre>
+          <div class="output"><span>Expected output</span><samp>Accepted revision 1<br>Projected revision 1<br>Accepted revision 1<br>["first"]</samp></div>
+        </div>
+      </div>
+      <div class="split install">
+        <div class="explanation"><h3>Reconcile from stream bindings</h3><p><code>reconcile</code> scans <code>order/</code> bindings in <code>stateSnapshots</code> and opens each bound event store. MongoDB holds the bindings for either event store. For a stream bound to Redis, set <code>REDIS_URL</code> to the Redis used to write it. The journal restores the newest snapshot and later events. Revision 0 yields no document.</p><p>If a scan fails halfway through, fix the failing store or document and rerun it. It scans from the beginning and keeps any documents already at the same or a newer revision. In a live system, keep delivering projection work for concurrent commits or scan again to cover streams the last pass missed.</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>Run reconciliation and inspect the collection</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="Run reconciliation and inspect the collection"><code>cargo run --locked --example order -- reconcile
+mongosh --quiet "$MONGODB_URI" --eval '
+  print(EJSON.stringify(db.orderSummary.find().sort({_id: 1}).toArray()))
+'</code></pre>
+          <div class="output"><span>Expected output</span><samp>Reconciled 2 orders<br>[{"_id":"first","shipped":true,"revision":1},{"_id":"missed","shipped":true,"revision":1}]</samp></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="pagination" aria-labelledby="pagination-title">
+      <div class="chapter-head"><h2 id="pagination-title">Page through shipped orders</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs#L106-L129">Index definition ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>The example creates <code>{shipped: 1, _id: 1}</code>. Fix the leading field to <code>true</code>, sort by <code>_id</code>, and pass the last ID as the exclusive lower bound on the next page. The lab uses a one-row page and pins the index with <code>hint</code> so the query fails if that index is missing.</p><p>IDs are strings in this example. Preserve the ID type, filter and sort when storing or passing a cursor. Later pages read the collection as it exists at query time. Use a consistent snapshot if the application needs a fixed set during pagination.</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>Query the compound index</span><span>Shell · mongosh</span></div>
+          <pre tabindex="0" aria-label="Query the compound index"><code>mongosh --quiet "$MONGODB_URI" --eval '
+  const shipped = {shipped: true};
+  const index = {shipped: 1, _id: 1};
+  const firstPage = db.orderSummary.find(shipped)
+    .sort({_id: 1}).hint(index).limit(1).toArray();
+  const after = firstPage[0]._id;
+  const nextPage = db.orderSummary.find({...shipped, _id: {$gt: after}})
+    .sort({_id: 1}).hint(index).limit(1).toArray();
+  print(EJSON.stringify(firstPage.map(order =&gt; order._id)));
+  print(EJSON.stringify(nextPage.map(order =&gt; order._id)));
+'</code></pre>
+          <div class="output"><span>Expected output</span><samp>["first"]<br>["missed"]</samp></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="stale-retry" aria-labelledby="stale-title">
+      <div class="chapter-head"><h2 id="stale-title">Retry out-of-order work</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/tests.rs#L923-L954">MongoDB contract test ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p><code>MongoProjection::put</code> replaces a document only when the incoming revision is strictly greater. Its update pipeline compares and writes on the server by <code>_id</code>. The released test projects inventory at revision 2 with count 7 after compaction. It then submits revision 1 with count 2 and asserts that the indexed query still finds count 7.</p><p>Keep the document ID stable across retries and use the committed stream revision. To change how fields are mapped at an existing revision, rebuild into a fresh target.</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>Run the real MongoDB contract</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="Run the real MongoDB contract"><code>TEST_MONGODB_URI="$MONGODB_URI" cargo test --locked --lib \
+  mongo_index_can_rebuild_after_compaction_and_ignore_late_updates -- --ignored</code></pre>
+          <div class="output"><span>Expected output</span><samp>test result: ok. 1 passed; 0 failed</samp></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="rebuild" aria-labelledby="rebuild-title">
+      <div class="chapter-head"><h2 id="rebuild-title">Rebuild an Elasticsearch index</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/projection.rs#L36">Elasticsearch adapter source ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>Start the <a href="https://www.elastic.co/downloads/past-releases/elasticsearch-8-17-4">Elasticsearch 8.17.4 sandbox</a> on <code>127.0.0.1:9200</code> with HTTP access for this local lab. Use unused index names and install <code>jq</code>. The lab reuses the two MongoDB streams. In the checked-out <code>examples/order.rs</code>, insert this arm inside the existing <code>match</code> in <code>run</code>, immediately before the fallback arm. Run the example with the <code>elasticsearch</code> feature to enable it.</p></div>
+        <div class="terminal">
+          <div class="file-head"><span>Add the index-order arm</span><span>Rust</span></div>
+          <pre tabindex="0" aria-label="Add the index-order arm"><code>#[cfg(feature = "elasticsearch")]
+("index-order", Some(index), Some(id)) =&gt; {
+    use chrono_kameo_es::projection::elastic::ElasticsearchProjection;
+
+    let id = id.as_str();
+    let journal = order_journal(&amp;database().await?, id, &amp;settings)?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let target = ElasticsearchProjection::new(http, index.parse()?)?;
+    let revision = journal
+        .project::&lt;Order&gt;(&amp;target, id, |order| json!({"shipped": order.shipped}))
+        .await?;
+    println!("Indexed revision {}", require_projected_revision(revision)?);
+}</code></pre>
+        </div>
+      </div>
+      <div class="split install">
+        <div class="explanation"><p>Build the current and replacement indexes with explicit mappings. The lab knows both IDs. Each call rebuilds a document directly from its journal. <code>ElasticsearchProjection</code> uses the stream revision as an external version and treats a version conflict as a successful no-op. Configure TLS and authentication on the client for a protected cluster. <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/tests.rs#L1148-L1189">Elasticsearch revision and search contract ↗</a></p></div>
+        <div class="terminal">
+          <div class="file-head"><span>Build separate indexes</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="Build separate indexes"><code>export ES_URL=http://127.0.0.1:9200
+build_index() {
+  local index="$1"
+  curl -fsS -o /dev/null -X PUT -H 'Content-Type: application/json' "$ES_URL/$index" \
+    -d '{"mappings":{"properties":{"shipped":{"type":"boolean"},"revision":{"type":"long"}}}}'
+  for id in first missed; do
+    cargo run --locked --features elasticsearch --example order -- \
+      index-order "$ES_URL/$index" "$id"
+  done
+}
+build_index orders-v1
+curl -fsS -o /dev/null -X PUT "$ES_URL/orders-v1/_alias/orders-read"
+build_index orders-v2</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="cutover" aria-labelledby="cutover-title">
+      <div class="chapter-head"><h2 id="cutover-title">Switch search readers</h2><a href="https://www.elastic.co/docs/manage-data/data-store/aliases">Elasticsearch alias API ↗</a></div>
+      <div class="split">
+        <div class="explanation"><p>Refresh the replacement and check the IDs and revisions returned by search. After they match, switch <code>orders-read</code> in one aliases request. Verify the alias target and repeat the search through the alias.</p></div>
+        <div>
+          <div class="terminal">
+          <div class="file-head"><span>Refresh and verify the replacement</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="Refresh and verify the replacement"><code>curl -fsS -o /dev/null -X POST "$ES_URL/orders-v2/_refresh"
+curl -fsS "$ES_URL/orders-v2/_search?q=shipped:true" |
+  jq -c '[.hits.hits[] | {id: ._id, revision: ._source.revision}] | sort_by(.id)'</code></pre>
+          <div class="output"><span>Expected output</span><samp>[{"id":"first","revision":1},{"id":"missed","revision":1}]</samp></div>
+        </div>
+          <div class="install">
+            <div class="terminal">
+          <div class="file-head"><span>Move the read alias and check search</span><span>Shell</span></div>
+          <pre tabindex="0" aria-label="Move the read alias and check search"><code>curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' "$ES_URL/_aliases" -d '{
+  "actions": [
+    {"remove":{"index":"orders-v1","alias":"orders-read","must_exist":true}},
+    {"add":{"index":"orders-v2","alias":"orders-read"}}
+  ]
+}'
+curl -fsS "$ES_URL/_alias/orders-read" | jq -c 'keys'
+curl -fsS "$ES_URL/orders-read/_search?q=shipped:true" |
+  jq -c '[.hits.hits[] | {id: ._id, revision: ._source.revision}] | sort_by(.id)'</code></pre>
+          <div class="output"><span>Expected output</span><samp>["orders-v2"]<br>[{"id":"first","revision":1},{"id":"missed","revision":1}]</samp></div>
+        </div>
+          </div>
+        </div>
+      </div>
+      <div class="explanation install">
+        <h3>Coordinate cutover with live writes</h3>
+        <p>Create a new concrete index and repeat the same <code>Journal::project</code> mapping for every stream from the application’s authoritative enumeration. Preserve the event store binding of each mixed-backend stream. Keep projecting new commits to both indexes or pause command admission, drain pending projection work and check that the replacement has caught up.</p>
+        <p>Compare counts, identifiers, revisions and representative query results after a refresh. Switch the read alias, move future projection work to the replacement and retain the old index for the rollback window. Before pointing readers back, catch up the old index if it has stopped receiving writes.</p>
+        <p>Elasticsearch search becomes visible after refresh. The adapter confirms indexing by document ID and version. For a read that must reflect a newly accepted command or enforce authorization, use the command result or the authoritative store. <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/README.md#构建查询投影">Projection contract ↗</a></p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="../#modes">Write modes</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/3">Report a documentation issue ↗</a>
+  </footer>
+</body>
+</html>

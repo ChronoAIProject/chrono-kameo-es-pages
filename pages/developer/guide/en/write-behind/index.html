@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" data-page-lang="en" data-langs="en zh" data-default-lang="en"
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'
+      data-language-paths='{"en":"./","zh":"../../zh/write-behind/"}'>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Choose a queue, hand off a single writer and recover an interrupted order with chrono-kameo-es v0.4.3.">
+  <link rel="alternate" hreflang="en" href="./">
+  <link rel="alternate" hreflang="zh-CN" href="../../zh/write-behind/">
+  <title>Write-behind queue recovery · chrono-kameo-es</title>
+  <link rel="stylesheet" href="../../../assets/tokens.css">
+  <link rel="stylesheet" href="../../../site-theme.css">
+  <script src="../../../assets/site.js"></script>
+</head>
+<body class="developer">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+      <nav aria-label="Guide navigation">
+        <a href="../">Developer center</a>
+        <a href="#handoff">Hand off a writer</a>
+        <a href="#redis-drill">Recover a Redis order</a>
+        <a class="language" lang="zh-CN" hreflang="zh-CN" data-lang-set="zh" href="../../zh/write-behind/">中文</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <p class="context"><a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3">v0.4.3</a></p>
+        <h1 id="hero-title">Write-behind queue recovery</h1>
+        <p class="lede">Use one writer per stream. Choose what a command may acknowledge, then rehearse how the next writer restores pending events before it accepts traffic.</p>
+        <div class="actions">
+          <a class="primary" href="#redis-drill">Recover a Redis order <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#queue-contracts">Choose a queue <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <figure class="trace">
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>Write-behind</strong></figcaption>
+        <div class="trace-body">
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Caller · Entity::execute</small><b>Queue confirms admission</b></div></div>
+          <div class="trace-node event"><i aria-hidden="true"></i><div><small>Worker · EventStore</small><b>Journal confirms append</b></div></div>
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Worker · WriteQueue</small><b>Queue confirms consumption</b></div></div>
+        </div>
+        <div class="trace-foot"><span aria-hidden="true">↳</span><code>Entity::flush() can return</code></div>
+      </figure>
+    </section>
+    <section class="chapter" id="queue-contracts" aria-labelledby="queue-title">
+      <div class="chapter-head"><h2 id="queue-title">Choose a queue</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/queue/mod.rs">Upstream queue contract ↗</a></div>
+      <p class="section-intro">Queue choice is independent of <code>EventStore</code> and <code>StateStore</code>. The order drill uses MongoDB for both stores. All queues reject new commands at capacity. One event may already be in flight beyond the configured number waiting.</p>
+      <div class="modes">
+        <article>
+          <code class="mode-name">memory</code>
+          <h3>Bounded memory</h3>
+          <p><strong>Command success.</strong> The local state has advanced and the event is in the process’s FIFO.</p>
+          <p><strong>Restart.</strong> The next writer restores the journal. Pending events in the old process are lost.</p>
+          <p><strong>Setup.</strong> If you omit <code>WRITE_QUEUE_PROVIDER</code>, the order example uses this queue with its configured event and snapshot stores.</p>
+        </article>
+        <article>
+          <code class="mode-name">redis</code>
+          <h3>Redis Streams</h3>
+          <p><strong>Command success.</strong> Redis confirms <code>XADD</code> with local AOF persistence and any configured replica AOF confirmations.</p>
+          <p><strong>Restart.</strong> Reuse the stream. Recovery confirms the observed prior deletions with <code>WAITAOF</code>, then drains pending records. The worker persists <code>XDEL</code> after journal confirmation.</p>
+          <p><strong>Setup.</strong> Use Redis 7.2+ with AOF and <code>noeviction</code>. Set <code>WRITE_QUEUE_REDIS_URL</code> and, for replica confirmations, <code>WRITE_QUEUE_REDIS_AOF_REPLICAS</code>. Grant <code>SET</code> on <code>chrono:confirm:chrono:write-queue:v1:*</code>. Promote a replica that contains the confirmed writes.</p>
+        </article>
+        <article>
+          <code class="mode-name">kafka</code>
+          <h3>Kafka</h3>
+          <p><strong>Command success.</strong> The idempotent producer receives <code>acks=all</code>.</p>
+          <p><strong>Restart.</strong> Reuse the partition and group. The writer commits the next offset after the journal confirms the event.</p>
+          <p><strong>Setup.</strong> Enable the <code>kafka</code> Cargo feature. Pre-create one dedicated partition per stream. Set <code>WRITE_QUEUE_KAFKA_BROKERS</code>, <code>WRITE_QUEUE_KAFKA_TOPIC</code>, <code>WRITE_QUEUE_KAFKA_PARTITION</code> and <code>WRITE_QUEUE_KAFKA_GROUP</code>. Use <code>cleanup.policy=delete</code> without compaction. Size replication, minimum in-sync replicas, retention and group offset retention for the deployment’s failure and downtime requirements.</p>
+        </article>
+      </div>
+    </section>
+    <section class="chapter" id="handoff" aria-labelledby="handoff-title">
+      <div class="chapter-head"><h2 id="handoff-title">Hand off a writer</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/entity.rs">Entity implementation ↗</a></div>
+      <ol class="road">
+        <li><h3>Stop taking commands.</h3><p>Remove the stream from old-writer routing and let admitted handlers finish. Record the stream ID, its stores and queue identity.</p></li>
+        <li><h3>Drain the old writer.</h3><p>Wait for that handle’s <code>flush().await</code> to succeed. It waits for confirmed append and consumption through the last revision the handle accepted.</p></li>
+        <li><h3>Wait for the old owner to exit.</h3><p>Stop the actor and its process or otherwise ensure it can no longer write. Assign ownership of that stream to the new writer only after the old owner has stopped.</p></li>
+        <li><h3>Restore before serving.</h3><p>Open <code>Entity::write_behind_with_queue</code> against the same journal and queue. It restores the snapshot and log, checks any redelivered event against its confirmed journal record, then appends and acknowledges outstanding events in revision order. Resume routing after the constructor returns successfully.</p></li>
+      </ol>
+      <p class="note">If admission, append or acknowledgement has an unknown outcome, keep that stream out of service and reopen with the original queue after stopping the old writer. Resolve errors against the retained receipts and journal. Switch queues or move to durable-first only after a successful drain and owner exit. The application is responsible for exclusive ownership.</p>
+    </section>
+    <section class="chapter" id="redis-drill" aria-labelledby="redis-title">
+      <div class="chapter-head"><h2 id="redis-title">Recover a Redis order</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">Order example ↗</a></div>
+      <div class="explanation">
+        <h3>Start isolated services</h3>
+        <p>From the v0.4.3 checkout, run these commands in a POSIX-compatible shell without <code>set -e</code>. Use MongoDB 7.x, <code>mongosh</code> and Redis 7.2+. The commands start fresh local services on ports 27018 and 6380. Use MongoDB test commands only in this isolated instance.</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>Start isolated services</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="Start isolated services"><code>RECOVERY_DATA=$(mktemp -d)
+mkdir "$RECOVERY_DATA/mongo" "$RECOVERY_DATA/redis"
+mongod --dbpath "$RECOVERY_DATA/mongo" --port 27018 \
+  --bind_ip 127.0.0.1 --setParameter enableTestCommands=1 \
+  --fork --logpath "$RECOVERY_DATA/mongod.log" \
+  --pidfilepath "$RECOVERY_DATA/mongod.pid"
+redis-server --dir "$RECOVERY_DATA/redis" --port 6380 --bind 127.0.0.1 \
+  --appendonly yes --appendfsync always --maxmemory-policy noeviction \
+  --daemonize yes --logfile "$RECOVERY_DATA/redis.log"
+redis-cli -p 6380 ping
+
+export MONGODB_URI=mongodb://127.0.0.1:27018/write_recovery
+export EVENT_STORE_PROVIDER=mongo STATE_STORE_PROVIDER=mongo
+export ORDER_WRITE_MODE=write_behind WRITE_QUEUE_PROVIDER=redis
+export WRITE_QUEUE_REDIS_URL=redis://127.0.0.1:6380
+export WRITE_QUEUE_REDIS_AOF_REPLICAS=0
+QUEUE_KEY=chrono:write-queue:v1:write_recovery/order/handoff-42</code></pre>
+      </div>
+      <div class="explanation">
+        <h3>Interrupt the first append</h3>
+        <p>Make MongoDB reject the next <code>update</code>. The writer opens normally and Redis retains the event, then the journal append fails and the order process exits. The CLI prints <code>Accepted revision 1</code> only after its own <code>flush()</code> succeeds. The event is still pending after this failure.</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>Interrupt the first append</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="Interrupt the first append"><code>mongosh --quiet "$MONGODB_URI" --eval '
+  assert.commandWorked(db.adminCommand({
+    configureFailPoint: "failCommand", mode: {times: 1},
+    data: {failCommands: ["update"], errorCode: 2}
+  }))'
+cargo run --locked --example order -- ship handoff-42
+printf 'Exit status: %s\n' "$?"
+
+redis-cli -p 6380 XLEN "$QUEUE_KEY"
+redis-cli -p 6380 XRANGE "$QUEUE_KEY" - + COUNT 1
+mongosh --quiet "$MONGODB_URI" --eval 'print(db.eventStreams.countDocuments({}))'</code></pre>
+      </div>
+      <p class="note"><strong>Expected result.</strong> The process exits with status 1. <code>XLEN</code> returns <code>1</code> and <code>XRANGE</code> shows a record at revision <code>1</code>. The MongoDB event collection contains <code>0</code> documents.</p>
+      <div class="explanation">
+        <h3>Reopen the same writer stream</h3>
+        <p>The new process opens the same stream and drains the pending event before handling <code>ship</code>. The fault was one-shot. Keep the same order ID, database and Redis queue.</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>Reopen the same writer stream</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="Reopen the same writer stream"><code>cargo run --locked --example order -- ship handoff-42
+printf 'Exit status: %s\n' "$?"
+redis-cli -p 6380 XLEN "$QUEUE_KEY"
+cargo run --locked --example order -- project handoff-42
+mongosh --quiet "$MONGODB_URI" --eval '
+  print(EJSON.stringify(db.orderSummary.findOne({_id: "handoff-42"})))'</code></pre>
+      </div>
+      <p class="note"><strong>Expected result.</strong> <code>ship</code> exits with status 1 and reports <code>already shipped</code>. <code>XLEN</code> returns <code>0</code>. <code>project</code> prints <code>Projected revision 1</code> and the resulting document contains <code>shipped: true</code> at revision <code>1</code>.</p>
+      <div class="explanation">
+        <h3>Stop the two demo services</h3>
+        <p>Run this after the next section if you also want to run the contracts against these local services.</p>
+      </div>
+      <div class="terminal">
+        <div class="file-head"><span>Stop the two demo services</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="Stop the two demo services"><code>redis-cli -p 6380 SHUTDOWN
+kill -TERM "$(cat "$RECOVERY_DATA/mongod.pid")"</code></pre>
+      </div>
+    </section>
+    <section class="chapter" id="kafka-drill" aria-labelledby="kafka-title">
+      <div class="chapter-head"><h2 id="kafka-title">Test the Kafka queue</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/src/queue/tests.rs">Tagged queue tests ↗</a></div>
+      <p class="section-intro">With the demo MongoDB and AOF Redis still running, start a disposable Kafka broker on port 9092 with topic creation enabled for the test user. The exact v0.4.3 tests create scratch streams. They disconnect the first queue client after the journal appends revision 1 while revisions 1 and 2 are still pending.</p>
+      <div class="terminal">
+        <div class="file-head"><span>Test the Kafka queue</span><span>Shell</span></div>
+        <pre tabindex="0" aria-label="Test the Kafka queue"><code>export TEST_MONGODB_URI="$MONGODB_URI"
+export TEST_REDIS_URL="$WRITE_QUEUE_REDIS_URL"
+export TEST_KAFKA_BROKERS=127.0.0.1:9092
+cargo test --locked --lib redis_queue_recovers_into_both_event_stores -- --ignored
+cargo test --locked --features kafka --lib kafka_queue_recovers_into_redis -- --ignored</code></pre>
+      </div>
+      <p class="note">The next writer matches revision 1, appends revision 2 and accepts revision 3. The tests verify that the recovered total is 14 at revision 3, there are no pending deliveries, and a mismatched replay stays in the queue.</p>
+      <p class="note">If a Kafka group has no saved offset and the partition still starts at offset 0, recovery can read from the start. If the required offset is outside retained history, stop and restore the verified next offset from the group’s backup before reopening. <a href="https://github.com/ChronoAIProject/chrono-kameo-es/actions/runs/46989959552/job/143853992608">v0.4.3 four-service CI results ↗</a></p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">Report a documentation issue ↗</a>
+  </footer>
+</body>
+</html>
