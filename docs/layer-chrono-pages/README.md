@@ -36,7 +36,7 @@ styles = "pages/chrono/styles"
 | `styles/` | `pages/chrono/styles/` |
 | `site-theme.css` | 项目自己的 `static/site-theme.css` |
 
-项目首页和指南由 `post_build` 生成。它们复用 tbook 的语言选择：打开带语言前缀的地址就显示该语言；从通用入口进入时，依次采用有效的 `?lang=`、上次选择、浏览器语言和 `languages` 中的首项。切换语言会保留当前页、锚点和其他查询参数。关闭 JavaScript 后也可以点击语言链接。
+项目首页和指南由 `post_build` 生成。打开带语言前缀的地址会显示该语言。从通用入口进入时，依次采用有效的 `?lang=`、上次选择、浏览器语言和 `languages` 中的首项。站点提供多个语言版本时，导航栏会显示当前语言。展开语言菜单后可选择同一页的其他版本，启用 JavaScript 时也会保留锚点和其他查询参数。
 
 创建 `static/site-theme.css`，写入下列内容。将 `chronoai` 换成 `nyx` 或 `cma` 即可选用其他配色和字体。
 

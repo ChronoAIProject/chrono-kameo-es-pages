@@ -9,6 +9,22 @@ from urllib.parse import quote
 
 LAYER = Path(__file__).resolve().parent
 EDITIONS = {"zh": ("zh-CN", "中文"), "en": ("en", "English")}
+LANGUAGE_LABELS = {"zh": "界面语言", "en": "Language"}
+
+# The project pages use the browser preference when there is no saved choice.
+# Set the fallback before tbook checks the URL and local storage.
+BROWSER_LANGUAGE = """  <script>
+    {
+      const root = document.documentElement;
+      const supported = root.dataset.langs.split(" ");
+      const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
+      const match = preferences
+        .map(tag => tag.toLowerCase().split("-")[0])
+        .find(lang => supported.includes(lang));
+      if (match) root.dataset.defaultLang = match;
+    }
+  </script>
+"""
 
 
 def relative(target: str, page: str) -> str:
@@ -39,15 +55,26 @@ def render(source: Path, page: str, lang: str, explicit: bool, paths: dict, targ
              "data-language-paths": json.dumps(choices if explicit or paths[lang] != page else {})}
     head = " ".join(f'{key}="{escape(value)}"' for key, value in attrs.items())
     html = html.replace("<html ", f"<html {head} ", 1)
-    html = html.replace("</head>", f'  <script src="{relative("assets/site.js", page)}"></script>\n</head>', 1)
+    preferences = BROWSER_LANGUAGE if not explicit and len(paths) > 1 else ""
+    script_url = relative("assets/site.js", page)
+    html = html.replace("</head>", f'{preferences}  <script src="{script_url}"></script>\n</head>', 1)
+    if len(paths) < 2:
+        return html.replace("<!-- language menu -->", "")
+
     links = []
-    if len(paths) > 1:
-        for code, dest in choices.items():
-            tag, name = EDITIONS[code]
-            current = ' aria-current="page"' if code == lang else ""
-            links.append(f'<a lang="{tag}" hreflang="{tag}" href="{escape(dest)}" '
-                         f'data-lang-set="{code}"{current}>{name}</a>')
-    return html.replace("<!-- language links -->", "\n        ".join(links))
+    for code, dest in choices.items():
+        tag, name = EDITIONS[code]
+        current = ' aria-current="page"' if code == lang else ""
+        links.append(f'<li><a lang="{tag}" hreflang="{tag}" href="{escape(dest)}" '
+                     f'data-lang-set="{code}"{current}>{name}</a></li>')
+    _, name = EDITIONS[lang]
+    menu = (
+        '<details class="project-languages">\n'
+        f'          <summary aria-label="{LANGUAGE_LABELS[lang]} ({name})">{name}</summary>\n'
+        f'          <ul>{"".join(links)}</ul>\n'
+        '        </details>'
+    )
+    return html.replace("<!-- language menu -->", menu)
 
 
 def publish(out: Path, options: dict, languages: list[str]) -> None:

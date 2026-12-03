@@ -68,22 +68,43 @@
   outline-offset: 3px;
 }
 
-/* Keep the language choices together when the project navigation wraps. */
+.masthead nav { align-items: center; }
+
 .project-languages {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
+  position: relative;
+  font-size: .9rem;
 }
-.project-languages:empty { display: none; }
-.masthead .project-languages a {
-  padding: .15rem .55rem;
+.project-languages > summary {
+  cursor: pointer;
+  padding: .35rem .55rem;
   border: 1px solid var(--line);
+}
+.project-languages > ul {
+  position: absolute;
+  inset-block-start: calc(100% + .3rem);
+  inset-inline-end: 0;
+  z-index: 2;
+  min-inline-size: 100%;
+  inline-size: max-content;
+  margin: 0;
+  padding: .2rem;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.masthead .project-languages a {
+  display: block;
+  padding: .35rem .55rem;
+  color: var(--fg);
   text-decoration: none;
+}
+.masthead .project-languages a:hover,
+.masthead .project-languages a:focus-visible {
+  background: var(--panel-raised);
 }
 .masthead .project-languages a[aria-current="page"] {
   background: var(--accent);
   color: var(--on-accent);
-  border-color: var(--accent);
 }
 
 /* Catalogue controls use the source fill and foreground together. */
