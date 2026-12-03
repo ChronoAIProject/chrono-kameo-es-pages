@@ -12,6 +12,16 @@
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/tokens.css">
   <link rel="stylesheet" href="site-theme.css">
+  <script>
+    {
+      // This home page uses the browser preference for its first visit.
+      const languages = document.documentElement.dataset.langs.split(" ");
+      const preferred = (navigator.languages || [navigator.language])
+        .map(tag => tag.toLowerCase().split("-")[0])
+        .find(language => languages.includes(language));
+      if (preferred) document.documentElement.dataset.defaultLang = preferred;
+    }
+  </script>
   <script src="assets/site.js"></script>
 </head>
 <body class="developer">
