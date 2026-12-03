@@ -9,6 +9,7 @@
   <link rel="alternate" hreflang="en" href="../../en/write-behind/">
   <link rel="alternate" hreflang="zh-CN" href="./">
   <title>写回队列恢复 · chrono-kameo-es</title>
+  <link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../../../assets/tokens.css">
   <link rel="stylesheet" href="../../../site-theme.css">
   <script src="../../../assets/site.js"></script>
@@ -116,10 +117,11 @@ QUEUE_KEY=chrono:write-queue:v1:write_recovery/order/handoff-42</code></pre>
       <div class="terminal">
         <div class="file-head"><span>中断第一次追加</span><span>Shell</span></div>
         <pre tabindex="0" aria-label="中断第一次追加"><code>mongosh --quiet "$MONGODB_URI" --eval '
-  assert.commandWorked(db.adminCommand({
+  const result = db.adminCommand({
     configureFailPoint: "failCommand", mode: {times: 1},
     data: {failCommands: ["update"], errorCode: 2}
-  }))'
+  })
+  if (result.ok !== 1) throw new Error("Could not enable failCommand")' &amp;&amp; \
 cargo run --locked --example order -- ship handoff-42
 printf 'Exit status: %s\n' "$?"
 
