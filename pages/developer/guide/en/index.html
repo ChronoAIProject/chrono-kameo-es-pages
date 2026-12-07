@@ -5,7 +5,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Official chrono-kameo-es developer center. Run the Rust order example and find storage, recovery, projection and API guides for v0.4.3.">
+  <meta name="description" content="Official chrono-kameo-es developer center. Run the v0.4.3 Rust order example and explore storage, recovery, projections and two-node cluster routing.">
   <link rel="alternate" hreflang="en" href="../en/">
   <link rel="alternate" hreflang="zh-CN" href="../zh/">
   <title>chrono-kameo-es · Developer center</title>
@@ -139,10 +139,11 @@ cargo run --locked --example order -- project 42</code></pre>
     <section class="chapter" id="production" aria-labelledby="production-title">
       <div class="chapter-head"><h2 id="production-title">Production guides</h2></div>
       <div class="guide-grid">
+        <article><h3><a href="cluster/">Run a two-node order cluster</a></h3><p>Route an order to one host, activate it remotely and hand it to the remaining node after a host exits.</p></article>
         <article><h3><a href="write-behind/">Recover a queue and hand off a writer</a></h3><p>Find pending events, drain the old writer and recover the stream before accepting new commands.</p></article>
         <article><h3><a href="projections/">Rebuild a versioned projection</a></h3><p>Page through MongoDB results, verify stale retries and rebuild an Elasticsearch index before switching readers.</p></article>
       </div>
-      <p class="note">Scale persistent writers across independent streams. Keep write-behind ownership exclusive per stream, and size pools and workers for the actual backend and backlog.</p>
+      <p class="note">API replicas can share the authoritative stores and route independent streams to different hosts. Each write-behind stream requires a single writer. Revisions within a hot stream still commit in order.</p>
     </section>
 
     <section class="chapter" id="roadmap" aria-labelledby="road-title">

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN" data-page-lang="zh" data-langs="en zh" data-default-lang="en"
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'
+      data-language-paths='{"en":"../../en/cluster/","zh":"./"}'>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="运行当前 chrono-kameo-es 双节点订单集群，按稳定归属路由订单，并在宿主退出后恢复订单流。">
+  <link rel="alternate" hreflang="en" href="../../en/cluster/">
+  <link rel="alternate" hreflang="zh-CN" href="./">
+  <title>双节点订单集群 · chrono-kameo-es</title>
+  <link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../../assets/tokens.css">
+  <link rel="stylesheet" href="../../../site-theme.css">
+  <script src="../../../assets/site.js"></script>
+</head>
+<body class="developer">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+      <nav aria-label="指南导航">
+        <a href="../">开发者中心</a>
+        <a href="#topology">拓扑</a>
+        <a href="#handoff">故障切换</a>
+        <a href="#operations">运维</a>
+        <details class="language-picker">
+          <summary aria-label="语言（中文）">中文</summary>
+          <div class="language-options">
+            <a href="../../en/cluster/" lang="en" hreflang="en" data-lang-set="en">English</a>
+            <a href="./" lang="zh-CN" hreflang="zh-CN" data-lang-set="zh" aria-current="page">中文</a>
+          </div>
+        </details>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="intro">
+        <p class="context">尚未随版本发布的示例 · <a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/dc96f37462b652339ff41005bbd54307388c2167">main @ dc96f37</a></p>
+        <h1 id="hero-title">运行双节点订单集群</h1>
+        <p class="lede">把每个订单路由到一个宿主，通过 Kameo 远程消息激活 Actor，并在宿主退出后由剩余节点恢复同一条流。</p>
+        <div class="actions">
+          <a class="primary" href="#activation">启动两个节点 <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#handoff">演练故障切换 <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <figure class="trace">
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>订单归属</strong><code>order/42</code></figcaption>
+        <div class="trace-body">
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Rendezvous 归属</small><b>owner = east</b></div></div>
+          <div class="trace-node event"><i aria-hidden="true"></i><div><small>远程激活</small><b>east 上的 OrderActor</b></div></div>
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>共享日志</small><b>revision = 1</b></div></div>
+        </div>
+        <div class="trace-foot"><span aria-hidden="true">↳</span><code>west → east → MongoDB</code></div>
+      </figure>
+    </section>
+
+    <section class="chapter" id="topology" aria-labelledby="topology-title">
+      <div class="chapter-head"><h2 id="topology-title">理解归属模型</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/docs/storage-contracts.md#双节点订单示例">存储合同 ↗</a></div>
+      <p class="section-intro">每个进程运行一个 libp2p Swarm 和一个 <code>OrderHost</code> Actor。操作者提供种子地址，并在各节点更新成员名单。</p>
+      <dl class="reference">
+        <div><dt>查找与分配</dt><dd>调用端先查找 <code>OrderActor</code>，只接受当前成员名单中 Peer 上的实例。查找未命中时，用订单 ID 和稳定节点名计算 Rendezvous 哈希并选择宿主。节点重启后会获得新的 Peer ID，更新名单时沿用原节点名。</dd></div>
+        <div><dt>串行激活</dt><dd>成员名单一致时，对同一订单的并行首次请求会选中同一个宿主。宿主邮箱串行处理激活，并为该订单复用同一个 Actor。</dd></div>
+        <div><dt>共享权威状态</dt><dd>每个 Actor 用 <code>Entity::open</code> 打开同一条持久化日志。成员变化短暂造成两个本地实例时，预期版本追加和重新求值保护这条流。</dd></div>
+        <div><dt>成员变化</dt><dd>从名单移除一个 Peer 后，后续查找会忽略它注册的 Actor。旧宿主退出后，剩余节点可以激活订单，并在下一条命令到来时恢复状态。</dd></div>
+      </dl>
+    </section>
+
+    <section class="chapter" id="activation" aria-labelledby="activation-title">
+      <div class="chapter-head"><h2 id="activation-title">启动并路由两个节点</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/examples/order_cluster.rs">集群示例源码 ↗</a></div>
+      <p class="section-intro">准备 Git、rustup 和本地 MongoDB 服务。检出下方提交，在同一个检出目录打开两个终端。让两个节点连接同一个空数据库，首次发货才会从版本 1 开始。</p>
+      <div class="terminal">
+        <div class="file-head"><span>检出示例</span><span>Shell</span></div>
+        <pre tabindex="0"><code>git clone https://github.com/ChronoAIProject/chrono-kameo-es.git
+cd chrono-kameo-es
+git checkout --detach dc96f37462b652339ff41005bbd54307388c2167</code></pre>
+      </div>
+      <div class="split">
+        <div class="terminal">
+          <div class="file-head"><span>终端 A · east</span><span>Shell</span></div>
+          <pre tabindex="0"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/cluster_orders_demo
+cargo run --locked --example order_cluster -- east /ip4/127.0.0.1/tcp/0</code></pre>
+          <div class="output"><span>复制这些值</span><samp>node=east peer=EAST_PEER listen=/ip4/127.0.0.1/tcp/PORT/p2p/EAST_PEER</samp></div>
+        </div>
+        <div class="terminal">
+          <div class="file-head"><span>终端 B · west</span><span>Shell</span></div>
+          <pre tabindex="0"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/cluster_orders_demo
+cargo run --locked --example order_cluster -- west /ip4/127.0.0.1/tcp/0 EAST_LISTEN</code></pre>
+          <div class="output"><span>复制 Peer ID</span><samp>node=west peer=WEST_PEER listen=…</samp></div>
+        </div>
+      </div>
+      <p class="note">把 <code>EAST_LISTEN</code> 换成 east 在 <code>listen=</code> 后打印的完整地址，包含 <code>/p2p/…</code>。west 启动后，在两个节点的标准输入中分别输入 <code>members east=EAST_PEER west=WEST_PEER</code>，将占位符换成两个进程打印的 Peer ID。两个节点都应显示 <code>members updated</code>。</p>
+      <div class="terminal">
+        <div class="file-head"><span>从 west 运行同一个订单</span><span>stdin</span></div>
+        <pre tabindex="0"><code>owner 42
+ship 42
+ship 42
+revision 42</code></pre>
+        <div class="output"><span>预期观察</span><samp>owner=east<br>route=activate host=east … accepted revision=1<br>route=lookup host=east … already shipped<br>revision=1</samp></div>
+      </div>
+      <p class="note">要验证并发激活，在两个节点同时输入 <code>ship 44</code>，使用尚未发货的订单。两个回复应显示同一个 west Actor，其中一个返回 <code>accepted revision=1</code>，另一个返回 <code>already shipped</code>。</p>
+    </section>
+
+    <section class="chapter" id="handoff" aria-labelledby="handoff-title">
+      <div class="chapter-head"><h2 id="handoff-title">交接已退出的宿主</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/examples/order_cluster.rs">路由实现 ↗</a></div>
+      <ol class="road">
+        <li><h3>停止旧宿主。</h3><p>在 east 终端输入 <code>quit</code>，等待该进程退出。</p></li>
+        <li><h3>更新 west 的成员名单。</h3><p>在 west 输入 <code>members west=WEST_PEER</code>。看到 <code>members updated</code> 后，运行 <code>owner 42</code> 并确认显示 <code>owner=west</code>。</p></li>
+        <li><h3>从日志激活。</h3><p>在 west 运行 <code>ship 42</code>。预期输出包含 <code>route=activate host=west</code> 和 <code>already shipped</code>。新 Actor 先从 MongoDB 恢复订单，再判断能否发货。</p></li>
+        <li><h3>检查恢复版本。</h3><p>运行 <code>revision 42</code>，确认输出为 <code>revision=1</code>。</p></li>
+      </ol>
+      <p class="note">east 退出后，旧名单仍可能选中它。如果调用等待回复超时，事件可能已写入日志。先核对恢复出的订单状态，再判断是否重试。</p>
+    </section>
+
+    <section class="chapter" id="operations" aria-labelledby="operations-title">
+      <div class="chapter-head"><h2 id="operations-title">规划存储与扩展边界</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/README.md#部署与验收">部署说明 ↗</a></div>
+      <div class="modes">
+        <article><h3>按流扩容</h3><p>API 副本共享权威存储，可将不同订单路由到不同宿主。单条热点流仍须顺序提交版本。</p></article>
+        <article><h3>交接写回流</h3><p>双节点示例使用 <code>Entity::open</code>。写回流必须由单个写者处理，计划交接前先排空旧写者。<a href="../write-behind/#handoff">写回交接步骤 ↗</a></p></article>
+        <article><h3>规划存储可用性</h3><p>本演练共用一个 MongoDB 数据库保存事件和快照，演练的是 Actor 宿主切换。需要在数据库故障期间继续服务的部署，还需配置并验证数据库复制。</p></article>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">报告文档问题 ↗</a>
+  </footer>
+</body>
+</html>
