@@ -5,7 +5,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="chrono-kameo-es 官方开发者中心。运行 v0.4.3 Rust 订单示例，查阅架构、存储、恢复、投影和 API 指南。">
+  <meta name="description" content="chrono-kameo-es 官方开发者中心。运行 v0.4.3 Rust 订单示例，了解存储、恢复、投影和双节点集群路由。">
   <link rel="alternate" hreflang="en" href="../en/">
   <link rel="alternate" hreflang="zh-CN" href="../zh/">
   <title>chrono-kameo-es · 开发者中心</title>
@@ -139,10 +139,11 @@ cargo run --locked --example order -- project 42</code></pre>
     <section class="chapter" id="production" aria-labelledby="production-title">
       <div class="chapter-head"><h2 id="production-title">生产指南</h2></div>
       <div class="guide-grid">
+        <article><h3><a href="cluster/">运行双节点订单集群</a></h3><p>把订单路由到一个宿主，跨节点激活 Actor，并在宿主退出后由剩余节点接管。</p></article>
         <article><h3><a href="write-behind/">恢复队列并交接写者</a></h3><p>核对待写事件，排空旧写者，并在开放写入前恢复事件流。</p></article>
         <article><h3><a href="projections/">重建版本化查询投影</a></h3><p>对 MongoDB 结果分页，验证旧版本重试，并在切换读侧前重建 Elasticsearch 索引。</p></article>
       </div>
-      <p class="note">持久化写入可按独立流扩展。为每条写回流维持唯一写者，按实际后端与积压量设置连接池和并发。</p>
+      <p class="note">API 副本可以共享权威存储，把独立业务流路由到不同宿主。每条写回流只能有一个写者。单条热点流的版本仍须顺序提交。</p>
     </section>
 
     <section class="chapter" id="roadmap" aria-labelledby="road-title">

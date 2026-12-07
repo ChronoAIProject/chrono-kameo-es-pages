@@ -1,8 +1,8 @@
 # chrono-kameo-es · Developer center / 开发者中心
 
-Run the Rust order example, choose a storage and acknowledgement policy, and follow the production guides for writer handoff and read-model rebuilds. The site documents the 0.4.x LTS line at v0.4.3.
+Run the v0.4.3 LTS order example, then follow the guides for storage, writer handoff and read-model rebuilds. The two-node cluster walkthrough uses a pinned commit from the library’s main branch. [Cluster walkthrough](pages/developer/guide/en/cluster/index.html)
 
-运行 Rust 订单示例，选择存储和确认策略，并按生产指南演练写者交接和读模型重建。本站以 v0.4.3 为基线，介绍 0.4.x 长期维护版。
+运行 v0.4.3 长期维护版的 Rust 订单示例，再查阅存储、写者交接和读模型重建指南。双节点集群演练使用库主分支上的固定提交。[集群演练](pages/developer/guide/zh/cluster/index.html)
 
 [Official site / 官网](https://chronoaiproject.github.io/chrono-kameo-es-pages/) · [English](https://chronoaiproject.github.io/chrono-kameo-es-pages/guide/en/) · [中文](https://chronoaiproject.github.io/chrono-kameo-es-pages/guide/zh/) · [Roadmap / 路线图](https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues/7) · [Library release / 库发行版](https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.4.3)
 

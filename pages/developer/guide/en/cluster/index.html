@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en" data-page-lang="en" data-langs="en zh" data-default-lang="en"
+      data-lang-meta='{"en":{"bcp47":"en"},"zh":{"bcp47":"zh-CN"}}'
+      data-language-paths='{"en":"./","zh":"../../zh/cluster/"}'>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run the current chrono-kameo-es two-node order cluster, route an order by stable ownership and recover it after a host exits.">
+  <link rel="alternate" hreflang="en" href="./">
+  <link rel="alternate" hreflang="zh-CN" href="../../zh/cluster/">
+  <title>Two-node order cluster · chrono-kameo-es</title>
+  <link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../../assets/tokens.css">
+  <link rel="stylesheet" href="../../../site-theme.css">
+  <script src="../../../assets/site.js"></script>
+</head>
+<body class="developer">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+      <nav aria-label="Guide navigation">
+        <a href="../">Developer center</a>
+        <a href="#topology">Topology</a>
+        <a href="#handoff">Failover</a>
+        <a href="#operations">Operations</a>
+        <details class="language-picker">
+          <summary aria-label="Language (English)">English</summary>
+          <div class="language-options">
+            <a href="./" lang="en" hreflang="en" data-lang-set="en" aria-current="page">English</a>
+            <a href="../../zh/cluster/" lang="zh-CN" hreflang="zh-CN" data-lang-set="zh">中文</a>
+          </div>
+        </details>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="intro">
+        <p class="context">Unreleased example · <a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/dc96f37462b652339ff41005bbd54307388c2167">main @ dc96f37</a></p>
+        <h1 id="hero-title">Run a two-node order cluster</h1>
+        <p class="lede">Route each order to one host, activate the actor through Kameo remote messaging, and let the remaining node recover the same stream after a host exits.</p>
+        <div class="actions">
+          <a class="primary" href="#activation">Start two nodes <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#handoff">Rehearse failover <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <figure class="trace">
+        <figcaption><span class="signal" aria-hidden="true"></span><strong>Order ownership</strong><code>order/42</code></figcaption>
+        <div class="trace-body">
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Rendezvous placement</small><b>owner = east</b></div></div>
+          <div class="trace-node event"><i aria-hidden="true"></i><div><small>Remote activation</small><b>OrderActor on east</b></div></div>
+          <div class="trace-node"><i aria-hidden="true"></i><div><small>Shared journal</small><b>revision = 1</b></div></div>
+        </div>
+        <div class="trace-foot"><span aria-hidden="true">↳</span><code>west → east → MongoDB</code></div>
+      </figure>
+    </section>
+
+    <section class="chapter" id="topology" aria-labelledby="topology-title">
+      <div class="chapter-head"><h2 id="topology-title">Understand the ownership model</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/docs/storage-contracts.md#双节点订单示例">Storage contract ↗</a></div>
+      <p class="section-intro">Each process runs a libp2p swarm and an <code>OrderHost</code> actor. The operator supplies seed addresses and updates the member list on each node.</p>
+      <dl class="reference">
+        <div><dt>Lookup and placement</dt><dd>The caller first looks up an <code>OrderActor</code> whose peer appears in its current member list. On a miss, rendezvous hashing uses the order ID and stable node names to choose a host. A restarted node gets a new peer ID. Update that ID in the member lists while keeping the stable name.</dd></div>
+        <div><dt>Serialized activation</dt><dd>With matching member lists, concurrent first requests choose the same host. Its mailbox serializes activation and reuses one actor for that order.</dd></div>
+        <div><dt>Shared authority</dt><dd>Each actor opens <code>Entity::open</code> against the same durable journal. If membership changes create two local instances briefly, expected-revision append and state re-evaluation protect the stream.</dd></div>
+        <div><dt>Membership changes</dt><dd>Removing a peer makes its registered actors ineligible for future lookups. After an old host exits, a remaining node can activate the order and restore its state on the next command.</dd></div>
+      </dl>
+    </section>
+
+    <section class="chapter" id="activation" aria-labelledby="activation-title">
+      <div class="chapter-head"><h2 id="activation-title">Start and route two nodes</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/examples/order_cluster.rs">Cluster example source ↗</a></div>
+      <p class="section-intro">Use Git, rustup and a local MongoDB server. Check out the commit below, then open two terminals in that checkout. Use the same empty database for both nodes so the first shipment starts at revision 1.</p>
+      <div class="terminal">
+        <div class="file-head"><span>Check out the example</span><span>Shell</span></div>
+        <pre tabindex="0"><code>git clone https://github.com/ChronoAIProject/chrono-kameo-es.git
+cd chrono-kameo-es
+git checkout --detach dc96f37462b652339ff41005bbd54307388c2167</code></pre>
+      </div>
+      <div class="split">
+        <div class="terminal">
+          <div class="file-head"><span>Terminal A · east</span><span>Shell</span></div>
+          <pre tabindex="0"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/cluster_orders_demo
+cargo run --locked --example order_cluster -- east /ip4/127.0.0.1/tcp/0</code></pre>
+          <div class="output"><span>Copy these values</span><samp>node=east peer=EAST_PEER listen=/ip4/127.0.0.1/tcp/PORT/p2p/EAST_PEER</samp></div>
+        </div>
+        <div class="terminal">
+          <div class="file-head"><span>Terminal B · west</span><span>Shell</span></div>
+          <pre tabindex="0"><code>export MONGODB_URI=mongodb://127.0.0.1:27017/cluster_orders_demo
+cargo run --locked --example order_cluster -- west /ip4/127.0.0.1/tcp/0 EAST_LISTEN</code></pre>
+          <div class="output"><span>Copy the peer ID</span><samp>node=west peer=WEST_PEER listen=…</samp></div>
+        </div>
+      </div>
+      <p class="note">Replace <code>EAST_LISTEN</code> with the full address printed after east’s <code>listen=</code>, including <code>/p2p/…</code>. After west starts, enter <code>members east=EAST_PEER west=WEST_PEER</code> at each node’s stdin, replacing the placeholders with the printed peer IDs. Both nodes should report <code>members updated</code>.</p>
+      <div class="terminal">
+        <div class="file-head"><span>Run the same order from west</span><span>stdin</span></div>
+        <pre tabindex="0"><code>owner 42
+ship 42
+ship 42
+revision 42</code></pre>
+        <div class="output"><span>Expected observations</span><samp>owner=east<br>route=activate host=east … accepted revision=1<br>route=lookup host=east … already shipped<br>revision=1</samp></div>
+      </div>
+      <p class="note">To exercise concurrent activation, send <code>ship 44</code> from both nodes before shipping that order elsewhere. Both replies should name the same west actor. One should report <code>accepted revision=1</code> and the other <code>already shipped</code>.</p>
+    </section>
+
+    <section class="chapter" id="handoff" aria-labelledby="handoff-title">
+      <div class="chapter-head"><h2 id="handoff-title">Hand off an exited host</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/examples/order_cluster.rs">Routing implementation ↗</a></div>
+      <ol class="road">
+        <li><h3>Stop the old host.</h3><p>Enter <code>quit</code> in the east terminal and wait for its process to exit.</p></li>
+        <li><h3>Update west’s member list.</h3><p>In west, enter <code>members west=WEST_PEER</code>. Check for <code>members updated</code>, then use <code>owner 42</code> to confirm <code>owner=west</code>.</p></li>
+        <li><h3>Activate from the journal.</h3><p>Run <code>ship 42</code> in west. Expect <code>route=activate host=west</code> and <code>already shipped</code>. The new actor recovers the order from MongoDB before deciding the command.</p></li>
+        <li><h3>Check the recovered revision.</h3><p>Run <code>revision 42</code> and confirm <code>revision=1</code>.</p></li>
+      </ol>
+      <p class="note">A stale member list can still select east after it exits. If a call times out waiting for a reply, its event may already be in the journal. Check the recovered order state before deciding whether to retry.</p>
+    </section>
+
+    <section class="chapter" id="operations" aria-labelledby="operations-title">
+      <div class="chapter-head"><h2 id="operations-title">Plan storage and scale boundaries</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/dc96f37462b652339ff41005bbd54307388c2167/README.md#部署与验收">Deployment guidance ↗</a></div>
+      <div class="modes">
+        <article><h3>Scale across streams</h3><p>API replicas share authoritative storage and route independent orders to different hosts. One hot stream still commits revisions in order.</p></article>
+        <article><h3>Hand off write-behind separately</h3><p>The demo uses <code>Entity::open</code>. For a write-behind stream, keep one writer and drain it before a planned handoff. <a href="../write-behind/#handoff">Write-behind handoff ↗</a></p></article>
+        <article><h3>Plan storage availability</h3><p>This drill shares one MongoDB database for events and snapshots. It exercises actor-host failover. Configure and validate database replication separately for a deployment that must survive a database outage.</p></article>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true"></span>chrono-kameo-es</a>
+    <a href="https://github.com/ChronoAIProject/chrono-kameo-es-pages/issues">Report a documentation issue ↗</a>
+  </footer>
+</body>
+</html>
