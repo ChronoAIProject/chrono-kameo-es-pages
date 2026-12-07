@@ -17,6 +17,16 @@
 
 所有构建命令都接受 `--book <slug>`（可重复）与 `--lang <code>`（可重复）。所选的书都没有 `--lang` 指定的语言版本时，构建报错退出（退出码 2），不会静默跳过。
 
+### 手动核验 PR 的精确提交
+
+需要在托管 runner 构建尚未合入的书稿时，从**默认分支**手动运行 `Book exports`，设置 `export_books` 为一至两册未隐藏书籍的 JSON 数组（例如 `["alpha","beta"]`）、`export_pr` 为本仓库中指向默认分支的开放 PR 编号、`head` 为该 PR 当前的完整 40 位小写提交 SHA。普通 `CI` 保持原样；此独立工作流不被发版工作流复用。新输入随模板正式发布并同步后使用；尚未合入的工作流 ref 是否接受新增 dispatch 输入，不能据此视为已经验证。
+
+这个入口只接受所选书籍已有语言目录下普通 `100644` Markdown 的新增／修改，以及已有 `trureturing.lock.json` 的修改；最多两种语言，HTML、EPUB 与一至三个 PDF 变体须已在书籍元数据中启用。完整分页的 PR 文件表与 Git 对象差异须一致，媒体嵌入的顺序、种类与属性保持不变。删除、改名、类型／权限变化、符号链接、子模块、其他书籍、媒体文件、元数据、依赖、工具、主题及工作流改动均被拒绝。候选树还须与启动工作流的受信默认分支源比较；旧 PR 不能带回较旧的工具，须先同步或变基，再核验新的精确 head。
+
+默认分支 checkout 始终保留，setup、校验器与构建入口都来自这份受信源码。校验完成后在 runner 临时目录创建独立的精确候选 worktree，提供书稿与产物目录；开始和结束时核对两份源码的 HEAD、tree 与已跟踪文件。只把 setup 安装的 `node_modules` 与存在的 `.cache/fonts` 复制给候选，拒绝已有目标或已跟踪路径，不复制整份缓存。独立的 `Manual exact-head book exports` 作业只持只读令牌；不读取发布 secrets，不创建 Release、不发布 Pages、不写可信构建缓存或普通覆盖记录。setup 的 `cache-read`／`cache-write` 输入只接受 `auto`（保留原有事件限制）或 `false`（收紧），此作业两者均为 `false`，包括 npm 的 post-save；build 与 collect 入口还移除运行时缓存、artifact 与 OIDC 能力变量，覆盖直接 EPUBCheck 子进程。后续独立的 artifact 上传步骤使用 runner 正常环境。经校验的内容寻址 Release 输入仍可由现有构建器读取。这是受信入口与已验证数据的分离，不是操作系统沙箱。
+
+作业解析一次 branch-lock 快照，运行所选书籍检查、现有图片准备流程与显式 `tbook build html pdf epub`，不调用 `all`、站点、影片或幻灯片构建。需要的 Chromium 只在 runner 缺少相应图片输入时按现有流程安装。每个启用的语言／PDF 变体都必须有非空产物，每份 EPUB 都必须实际通过 EPUBCheck；缺 Java 或校验包不计成功。`book-exports-<head>-<run>-<attempt>` artifact 保留 14 天，含 HTML、PDF、EPUB、失败时已生成的产物和日志，以及源／锁／工具版本、命令退出码、EPUB 警告与产物哈希清单。清单中的 `workflow_commit` 与 `workflow_tree` 是默认分支源码的公开 Git 标识，完整保留并用于精确核对；访问令牌不写入清单。此独立工作流不执行普通计划和 `Check`；手动导出成功只证明这次导出，不替代普通 PR 所选检查与覆盖。
+
 在 `site.toml` 的 `[site]` 下设置 `nyx_assistant = true`，书库首页、书籍主页和 HTML 章节会显示 Nyx 助手。读者先选“仅文字聊天”或“文字＋语音通话”，再用自己的 NyxID 授权。选择语音时会同时预选 OpenAI，授权可用后才显示通话入口。面板的“设置”可查看授权或调整语音偏好。手动启用语音时，浏览器请求默认麦克风，检查完成后释放音轨。挂件跟随页面配色，浏览器校验固定版本脚本的完整性。设为 `false` 或省略该项即可关闭。
 
 读者可以点“讲解本页”或“带我导读”填入问题，也可以选中正文再提问。语音导读能把读者带到对应段落；读者主动共享标签页后，助手还能查看跳转后的画面。书库在 `theme/mdbook/nyx-reader.js` 启用 SDK 的 `data-page-guide`，由 SDK 读取选区、分页列出或读取段落、定位原文并跟随读者滚动。书库通过 `data-nyx-guide-target` 将定理卡加入导读，在 `nyx-ready` 中注册 `read_evidence`，返回本书的证据状态、公式及来源。[Nyx Assistant SDK](https://github.com/ChronoAIProject/nyx-assistant-sdk)
@@ -166,7 +176,7 @@ CI 的构建、幻灯片与影片作业在恢复后记录已验证条目的键�
 
 仍会重复渲染的情形：改动了视频输入且缓存未命中的 PR 仍须渲染。CI 先选择待验证影片，再按完整影片动态分成最多 4 个非空分片，每片通过 `python tools/ci/films.py --selection-env CI_ITEMS` 执行分配的精确集合，所选影片各执行一次；空集合不开影片作业。所选影片缓存未命中时，缺工具链或渲染失败会使作业失败。合入后 Pages 渲染并保存新键，此后 PR 即可复用，无须等待发版。工件超过 7 天、从未成功构建 Pages，或 PR 的输入与默认分支和 Release 都不同，仍会重建。可视化同样先选择 suite，再动态分成最多 8 个非空分片，所选 suite 各执行一次，空集合不开作业。分片减少等待时间，冷构建总计算量不会随之减少；多个分片也会增加工具链安装开销与并发需求。
 
-键中的工具版本：Node 取主版本（Chromium 由 `package-lock.json` 中的 Playwright 决定，不单独计入），Pandoc、Typst 取“主.次”（精确版本钉在 `requirements.txt`），mdBook 取精确版本（CI 安装的正是 0.5.4）；其余精确版本由 `package-lock.json`、`theme/film/requirements.txt` 与 `.github/actions/setup` 钉住。所以运行器镜像更新 Node 补丁版本或 ffmpeg 包修订，不会让缓存与已发布的 Release 失效。视频的键覆盖 git 列出的视频文件（不含 `out/`、`poster.jpg`、`README.md`）、`theme/film/`（不含 `site/`）、`theme/generated/tokens.mjs`、`tools/tbook/film.py`、引擎绘制的数据（书的代号、版本与标题，所钉提交，引用的声明及其陈述摘要，片内文字）、`package-lock.json` 中 @fontsource 字体与 Playwright 的版本、Kokoro 模型版本与 Node 主版本；不含站点地址，也不含探测到的 ffmpeg、Chromium 与视频 Python，所以没有视频工具链的构建（`TBOOK_FILMS=auto|skip`）也能恢复视频。
+键中的工具版本：Node 取主版本（Chromium 由 `package-lock.json` 中的 Playwright 决定，不单独计入），Pandoc、Typst 取“主.次”（精确版本钉在 `requirements.txt`），mdBook 取精确版本（CI 安装的正是 0.5.4）；其余精确版本由 `package-lock.json`、`theme/film/requirements.txt` 与 `.github/actions/setup` 钉住。所以运行器镜像更新 Node 补丁版本或 ffmpeg 包修订，不会让缓存与已发布的 Release 失效。视频的键覆盖 git 列出的视频文件（不含 `out/`、`poster.jpg`、`README.md`）、`theme/film/`（不含 `site/`）、`theme/generated/tokens.mjs`、`tools/tbook/film.py`、引擎绘制的数据（书的代号、版本与标题，引用的声明及其陈述摘要，还有片内文字）、`package-lock.json` 中 @fontsource 字体与 Playwright 的版本、Kokoro 模型版本与 Node 主版本；不含站点地址，也不含探测到的 ffmpeg、Chromium 与视频 Python，所以没有视频工具链的构建（`TBOOK_FILMS=auto|skip`）也能恢复视频。 启用 `film_release_only` 的站点复用 MP3 与实测时间轴，并用当前锁文件组装播放器。
 
 每个 Release 都是一个恢复点：`release.yml` 无论 tag 是单本还是全部书，都构建整个站点，`./tbook cache export release/cache` 为每个单元写一个 tar 和清单 `build-cache.json`，与读者下载一并附上（缺少任何单元则失败）；模板仓库的 `template-release.yml` 为示例站点做同样的事。HTML、PDF、EPUB 与幻灯片的键包含站点地址（视频的键不含），所以 `ci.yml`、`release.yml` 与 `pages.yml` 一样用 `actions/configure-pages` 取得的 Pages 地址构建（`site.toml` 设了 `base_url` 时以它为准），各处的键才一致。
 

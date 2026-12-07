@@ -1,9 +1,7 @@
 """Check the released Copier proof and replay the installation for this checkout."""
-import hashlib
 import os
 import re
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import sys
@@ -13,8 +11,8 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 HOST = HERE.parent.parent
-FIXTURE = HERE / "copier"
 INSTALLER = Path(".chrono-harness/install-tools.sh")
+SELECTED_TOOLS = Path(".config/mise/conf.d/selected-chrono-harness.toml")
 ROADMAP = Path(".github/roadmap.cjs")
 DEPENDABOT = Path(".github/workflows/dependabot-auto-merge.yml")
 PROJECTIONS = {
@@ -24,21 +22,16 @@ PROJECTIONS = {
     ("--self-install-target",): ".chrono-harness/install-target.sh",
     ("--delivery",): ".github/delivery_decisions.py",
 }
-# chrono-harness/chrono-harness-copier at 5c21cb4299ace780304f898ef900d3824b7723ed.
-REFERENCE_TAG = "v0.1.68"
+REFERENCE_COMMIT = "0b5037f2cf8ee42df59c5b2ea3994b7a18ebfaac"
+REFERENCE_TAG = "v0.1.73"
 COPIER_SOURCE = "gh:chrono-harness/chrono-harness-copier"
-RELEASE_SUMS = "adcc69339e9abf215b8443f0dca453ec0e855f71a1cb7f54fcb1795b9733ac58"
-
-
-def require_digest(path, expected):
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-        raise SystemExit(f"Copier source bytes differ from the pinned input: {path}")
 
 
 def compare_projections(source, binary):
     subprocess.run(
-        ["verus", "--no-cheating", "--no-external-by-default", "--compile", "--edition=2021",
-         "-o", str(binary), "verification/install_target.rs"], cwd=source, check=True,
+        [HOST / ".chrono-harness/bin/verus", "--no-cheating", "--no-external-by-default",
+         "--compile", "--edition=2021", "-o", str(binary), "verification/install_target.rs"],
+        cwd=source, check=True,
     )
     for args, path in PROJECTIONS.items():
         expected = subprocess.check_output([str(binary), *args], cwd=source)
@@ -49,8 +42,9 @@ def compare_projections(source, binary):
 def compare_host(source, destination, answers, *, vcs_ref=None):
     run_copy(str(source), destination, vcs_ref=vcs_ref, data=answers, defaults=True,
              quiet=True, skip_tasks=True, settings=Settings())
-    if (destination / INSTALLER).read_bytes() != (HOST / INSTALLER).read_bytes():
-        raise SystemExit(f"Installed file differs from the selected Copier render: {INSTALLER}")
+    for path in (INSTALLER, SELECTED_TOOLS):
+        if (destination / path).read_bytes() != (HOST / path).read_bytes():
+            raise SystemExit(f"Installed file differs from the selected Copier render: {path}")
     # The book workflow also refreshes the manifest from the trusted base when
     # needed. Compare the trigger and admission expression from Copier and
     # check the host's added step, checkout ref, and the guarded merge target.
@@ -107,17 +101,14 @@ def verify_scheduled_update():
 
 
 def main():
-    sums = FIXTURE / "SHA256SUMS"
-    require_digest(sums, RELEASE_SUMS)
     with tempfile.TemporaryDirectory(prefix="chrono-copier-") as tmp:
         stage = Path(tmp)
         source = stage / "source"
-        for row in sums.read_text().splitlines():
-            digest, name = row.split("  ", 1)
-            require_digest(FIXTURE / name, digest)
-            out = source / name
-            out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(FIXTURE / name, out)
+        subprocess.run(["git", "clone", "--depth=1", "--branch", REFERENCE_TAG,
+                        "https://github.com/chrono-harness/chrono-harness-copier.git", str(source)], check=True)
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+        if commit != REFERENCE_COMMIT:
+            raise SystemExit(f"Copier {REFERENCE_TAG} resolved to {commit}, expected {REFERENCE_COMMIT}")
         compare_projections(source, stage / "released")
         answers = yaml.safe_load((HOST / ".chrono-harness/template-answers.yml").read_bytes())
         installed_source = answers.pop("_src_path")
@@ -126,14 +117,15 @@ def main():
             r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", installed_tag
         ):
             raise SystemExit("The host answers must select a stable release of the official Copier source")
-        compare_host(source, stage / "verified-host", answers)
-        if installed_tag != REFERENCE_TAG or answers.get("manage_roadmap"):
+        installed = stage / "verified-host"
+        compare_host(source, installed, answers, vcs_ref=REFERENCE_COMMIT)
+        if installed_tag != REFERENCE_TAG:
             installed = stage / "installed-host"
             compare_host(COPIER_SOURCE, installed, answers, vcs_ref=installed_tag)
-            if answers.get("manage_roadmap") and (installed / ROADMAP).read_bytes() != (HOST / ROADMAP).read_bytes():
-                raise SystemExit(f"Installed file differs from the selected Copier render: {ROADMAP}")
+        if answers.get("manage_roadmap") and (installed / ROADMAP).read_bytes() != (HOST / ROADMAP).read_bytes():
+            raise SystemExit(f"Installed file differs from the selected Copier render: {ROADMAP}")
     verify_scheduled_update()
-    print("Released Copier installer: five projections match, installer bytes and Dependabot admission match")
+    print("Released Copier installer: five projections match, installer, selected mise tools and Dependabot admission match")
 
 
 if __name__ == "__main__":

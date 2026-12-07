@@ -68,7 +68,9 @@ env:
 jobs:
   preview-settings:
     name: Read the preview branch from the default branch
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && startsWith(format('{0}/', github.repository), ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -634,7 +636,10 @@ jobs:
             exit 1
           fi
           # Reader downloads and the build cache (one tar per unit, build-cache.json).
-          mapfile -t files < <(find release/assets release/cache -maxdepth 1 -type f | sort)
+          files=()
+          while IFS= read -r file; do
+            files+=("$file")
+          done < <(find release/assets release/cache -maxdepth 1 -type f | sort)
           printf 'asset: %s\n' "${files[@]}"
           if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
             gh release edit "$TAG" --title "$TITLE" --notes-file release/notes.md
