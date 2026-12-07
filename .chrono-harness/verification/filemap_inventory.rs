@@ -140,6 +140,7 @@ fn main() {
         ("package.json", include_bytes!("../../package.json").as_slice()),
         ("package-lock.json", include_bytes!("../../package-lock.json").as_slice()),
         ("tools/container/Dockerfile", recipe.as_bytes()),
+        ("tools/container/prepare.py", include_bytes!("../../tools/container/prepare.py").as_slice()),
         (".github/actions/harness-tools/action.yml", include_bytes!("../../.github/actions/harness-tools/action.yml").as_slice()),
         (".github/actions/setup/action.yml", include_bytes!("../../.github/actions/setup/action.yml").as_slice()),
         (".github/workflows/check.yml", include_bytes!("../../.github/workflows/check.yml").as_slice()),
@@ -147,6 +148,9 @@ fn main() {
         (".github/workflows/ci.yml", include_bytes!("../../.github/workflows/ci.yml").as_slice()),
         (".github/workflows/template-release.yml", include_bytes!("../../.github/workflows/template-release.yml").as_slice()),
         (".github/workflows/release.yml", include_bytes!("../../.github/workflows/release.yml").as_slice()),
+        (".chrono-harness/verification/check.sh", include_bytes!("check.sh").as_slice()),
+        (".chrono-harness/verification/proof-runtime.sh", include_bytes!("proof-runtime.sh").as_slice()),
+        (".chrono-harness/verification/ubuntu-proof-runtime.py", include_bytes!("ubuntu-proof-runtime.py").as_slice()),
         ("tools/ci/harness_check.py", include_bytes!("../../tools/ci/harness_check.py").as_slice()),
         ("tools/ci/run.py", include_bytes!("../../tools/ci/run.py").as_slice()),
         ("tools/tests/test_ci_transport.py", include_bytes!("../../tools/tests/test_ci_transport.py").as_slice()),
@@ -224,7 +228,8 @@ fn main() {
     assert!(impact.status.success(), "{}", String::from_utf8_lossy(&impact.stderr));
     let toolchain = std::process::Command::new("python3")
         .args(["-B", "-m", "unittest",
-            "test_github.EvidenceRequestsTest",
+            "test_github.EvidenceRequestsTest", "test_harness.ProofRuntimeTests",
+            "test_verification.BuildCacheWorkflowTests.test_pr_toolchain_uses_a_published_digest_and_falls_back_for_missing_inputs",
             "test_verification.BuildCacheWorkflowTests.test_image_build_prepares_stills_for_the_example_tests",
             "test_verification.BuildCacheWorkflowTests.test_pdf_and_epub_jobs_see_the_same_system_fonts",
             "test_verification.BuildCacheWorkflowTests.test_chromium_install_is_bounded_and_cleans_up_on_linux",
