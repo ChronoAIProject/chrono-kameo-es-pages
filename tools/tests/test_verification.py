@@ -840,9 +840,13 @@ def plant_cache(commit: str, branch: str = "dev") -> None:
     write(paths.CACHE / "trureturing" / commit / lean.ANCESTRY_FILE, json.dumps({f"{TRU}@{branch}": "planted"}))
 
 
-def gha_if(expr: str, *, event: str, ref: str, default_branch: str | None = "main",
-           context: dict[str, str] | None = None, cancelled: bool = False, **outputs: str) -> bool:
-    """Evaluate a workflow step's ``if:`` written with the subset of GitHub's expression syntax used by the
+def gha_if(expr: str, **inputs) -> bool:
+    return bool(gha_value(expr, **inputs))
+
+
+def gha_value(expr: str, *, event: str, ref: str, default_branch: str | None = "main",
+              context: dict | None = None, cancelled: bool = False, **outputs: str):
+    """Evaluate a workflow expression written with the subset of GitHub's expression syntax used by the
     cache steps and job conditions: ``==``, ``!=``, ``!``, ``&&``, ``||``, parentheses, ``format``, ``startsWith``,
     ``contains`` (of a string), ``true`` / ``false`` / ``null``, ``cancelled()``. ``context`` gives further names
     (``inputs.browsers``, ``steps.<id>.outputs.cache-hit``, ``github.workflow_ref``…; a name it does not give is
@@ -850,6 +854,7 @@ def gha_if(expr: str, *, event: str, ref: str, default_branch: str | None = "mai
     py = expr.strip().removeprefix("${{").removesuffix("}}")
     py = py.replace("cancelled()", repr(cancelled))
     py = re.sub(r"format\(('[^']*'),\s*([\w.]+)\)", r"\1.format(\2)", py)
+    py = re.sub(r"startsWith\(('\{0\}/'\.format\(github\.repository\)),\s*('[^']*')\)", r"\1.startswith(\2)", py)
     py = re.sub(r"startsWith\(([\w.]+),\s*('[^']*')\)", r"\1.startswith(\2)", py)
     py = re.sub(r"contains\(([\w.]+),\s*('[^']*')\)", r"(\2 in \1)", py)
     literals = {"true": "True", "false": "False", "null": "None"}
@@ -863,7 +868,7 @@ def gha_if(expr: str, *, event: str, ref: str, default_branch: str | None = "mai
     bare = re.sub(r"'[^']*'", "''", py).replace(".format(", "(").replace(".startswith(", "(")
     if re.search(r"[A-Za-z_]\w*\.\w", bare):
         raise AssertionError(f"unsupported expression: {expr!r} -> {py!r}")
-    return bool(eval(py, {"__builtins__": {}}))  # noqa: S307 - a test reading its own workflows
+    return eval(py, {"__builtins__": {}})  # noqa: S307 - a test reading its own workflows
 
 
 def trureturing_cache_steps(workflow: Path) -> list[str]:
@@ -1107,7 +1112,8 @@ class PullRequestCacheTests(unittest.TestCase):
             restore = restores[path]
             self.assertEqual(save["with"]["key"], f"${{{{ steps.{restore['id']}.outputs.cache-primary-key }}}}", path)
             inputs = {"inputs.browsers": "true", "inputs.fonts": "true", "steps.films.outputs.install": "true",
-                      "steps.toolchain.outputs.preinstalled": "false", "steps.apt.outputs.image": "ubuntu24-1"}
+                      "steps.toolchain.outputs.preinstalled": "false", "steps.apt.outputs.image": "ubuntu24-1",
+                      "inputs.cache-read": "auto", "inputs.cache-write": "auto"}
             conds = {name: re.sub(r"hashFiles\([^)]*\)", "'h'", step.get("if", ""))
                      for step, name in ((restore, "restore"), (save, "save"))}
             for name, cond in conds.items():
@@ -1120,6 +1126,14 @@ class PullRequestCacheTests(unittest.TestCase):
                 for event in pull_requests:
                     self.assertFalse(gha_if(cond, event=event, ref="refs/pull/7/merge", context=context),
                                      f"{path}: {name} on {event}")
+            # New explicit gates may only tighten the default event policy.
+            for key in ("inputs.cache-read", "inputs.cache-write"):
+                for name, cond in conds.items():
+                    if key == "inputs.cache-read" or name == "save":
+                        context = {**inputs, key: "false", f"steps.{restore['id']}.outputs.cache-hit": ""}
+                        for event in trusted + pull_requests:
+                            self.assertFalse(gha_if(cond, event=event, ref="refs/heads/main", context=context),
+                                             f"{path}: {name} disabled by {key} on {event}")
             for key in ("inputs.browsers", "inputs.fonts", "steps.films.outputs.install"):
                 if key in conds["restore"]:
                     off = {**inputs, key: "false"}
@@ -1192,7 +1206,7 @@ class PullRequestCacheTests(unittest.TestCase):
                     self.assertRegex(step, r"(?m)^\s+cache:\s*npm\s*$", name)
         self.assertIn("lean-verify.yml", seen)
         self.assertGreater(caches, 0, "ci.yml's .cache/trureturing step was examined")
-        self.assertEqual(actions, {"setup", "build-cache", "resolve-lock", "harness-tools"})
+        self.assertEqual(actions, {"setup", "build-cache", "resolve-lock"})
         action_caches = 0
         for action in sorted(actions):
             for step in action_steps(action):
@@ -1487,11 +1501,23 @@ class BuildCacheWorkflowTests(unittest.TestCase):
     def test_pr_toolchain_uses_a_published_digest_and_falls_back_for_missing_inputs(self):
         jobs = workflow_jobs(self.WORKFLOWS / "ci.yml")
         resolver = next(step for step in jobs["plan"] if step.get("id") == "pr-toolchain")
-        selected = {"steps.plan.outputs.browser": "false", "steps.plan.outputs.build": "false",
-                    "steps.plan.outputs.stills": "true"}
-        self.assertTrue(gha_if(resolver["if"], event="pull_request", ref="refs/pull/21/merge", context=selected))
-        self.assertFalse(gha_if(resolver["if"], event="push", ref="refs/heads/main", context=selected))
-        script = resolver["run"]
+        for task in ("stills", "films"):
+            with self.subTest(task=task):
+                selected = {f"steps.plan.outputs.{job}": str(job == task).lower()
+                            for job in ("browser", "build", "stills", "films")}
+                self.assertTrue(gha_if(resolver["if"], event="pull_request", ref="refs/pull/21/merge", context=selected))
+                self.assertFalse(gha_if(resolver["if"], event="push", ref="refs/heads/main", context=selected))
+        film_job = re.search(r"(?ms)^  films:\n(.*?)(?=^  \S|\Z)", (self.WORKFLOWS / "ci.yml").read_text())[1]
+        self.assertIn("    container: ${{ fromJSON(needs.plan.outputs.pr_toolchain || 'null') }}", film_job)
+        pages = workflow_jobs(self.WORKFLOWS / "pages.yml")
+        film_resolver = next(step for step in pages["plan"] if step.get("id") == "film-toolchain")
+        self.assertEqual(film_resolver["if"], "steps.plan.outputs.films == 'true'")
+        command = "bash tools/ci/resolve-toolchain.sh"
+        self.assertEqual(resolver["run"].strip(), command)
+        self.assertEqual(film_resolver["run"].strip(), command)
+        self.assertIn("    container: ${{ fromJSON(needs.plan.outputs.film_toolchain || 'null') }}",
+                      (self.WORKFLOWS / "pages.yml").read_text())
+        script = (self.WORKFLOWS.parents[1] / "tools/ci/resolve-toolchain.sh").read_text()
         image = "ghcr.io/the-omega-institute/trureturing-books-toolchain"
         key = "b" * 64
         digest = "sha256:" + "a" * 64
@@ -1544,16 +1570,19 @@ docker() {
         text = (GITHUB_DIR / "actions" / "setup" / "action.yml").read_text(encoding="utf-8")
         block = re.search(r'if \[ "\$FONTS" = "true" \]; then\n(.*?)\n\s*fi\n', text, re.S).group(1)
         listed = set(re.findall(r"\b(x?fonts-[\w.-]+)", block))
-        deps = GITHUB_DIR.parent / "node_modules" / "playwright-core" / "lib" / "server" / "registry" / "nativeDeps.js"
-        if not deps.is_file():
+        package = GITHUB_DIR.parent / "node_modules" / "playwright-core"
+        if not package.exists():
             self.skipTest("node_modules/playwright-core is not installed")
-        r = subprocess.run(["node", "-e", "const d=require(process.argv[1]).deps['ubuntu24.04-x64'];"
-                            "console.log([...d.tools,...d.chromium].filter(p=>/^x?fonts-/.test(p)).join(' '))",
-                            str(deps)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        playwright = set(r.stdout.split())
+        bundle = (package / "lib" / "coreBundle.js").read_text(encoding="utf-8")
+        groups = re.search(
+            r'"ubuntu24\.04-x64":\s*\{\s*tools:\s*(\[[^\]]*\]),\s*chromium:\s*(\[[^\]]*\])',
+            bundle,
+        )
+        self.assertIsNotNone(groups, "Playwright Ubuntu 24.04 tools/chromium dependency table changed")
+        packages = json.loads(groups[1]) + json.loads(groups[2])
+        playwright = {name for name in packages if name.startswith(("fonts-", "xfonts-"))}
         self.assertTrue(playwright)
-        self.assertLessEqual(playwright, listed, "fonts 'true' installs every font Playwright's --with-deps adds")
+        self.assertFalse(playwright - listed, f"Missing Playwright fonts in setup: {sorted(playwright - listed)}")
 
     def test_chromium_install_is_bounded_and_cleans_up_on_linux(self):
         install = next(step["run"] for step in action_steps("setup")
@@ -1690,7 +1719,34 @@ fc-cache() {
         """The workflow that saves the store and renders films for it runs one run at a time; a later run
         restores what the earlier one saved instead of rendering the same film again."""
         text = (self.WORKFLOWS / "pages.yml").read_text(encoding="utf-8")
-        self.assertRegex(text, r"(?m)^concurrency:\n  group: pages\n  cancel-in-progress: false$")
+        import tomllib
+        settings = tomllib.loads((self.WORKFLOWS.parents[1] / "site.toml").read_text())
+        host = settings.get("template", {}).get("workflows", {}).get("pages")
+        if host and "  workflow_run:" in text.split("\npermissions:", 1)[0]:
+            # Publishers share the serialization group. An ignored event cannot evict a pending publisher.
+            group = re.search(r"(?ms)^concurrency:\n  group: (.*?)\n  cancel-in-progress: false$", text)
+            self.assertIsNotNone(group)
+            expression = " ".join(group.group(1).removeprefix(">-").strip().split()).removeprefix("${{").removesuffix("}}").strip()
+            context = {"github.repository": host, "github.run_id": 17, "github.sha": "abc",
+                       "github.event.repository.fork": False, "github.event.repository.id": 18,
+                       "github.event.workflow_run.event": "push", "github.event.workflow_run.conclusion": "success",
+                       "github.event.workflow_run.head_branch": "main", "github.event.workflow_run.head_sha": "abc",
+                       "github.event.workflow_run.head_repository.id": 18}
+            for event, overrides, publishes in (
+                ("push", {}, True), ("push", {"github.repository": "consumer/topic"}, False),
+                ("workflow_run", {"github.repository": "consumer/topic"}, True),
+                ("workflow_run", {"github.repository": "consumer/topic", "github.event.workflow_run.head_sha": "old"}, False),
+                ("workflow_run", {"github.repository": "consumer/topic", "github.event.workflow_run.conclusion": "failure"}, False),
+            ):
+                with self.subTest(event=event, changes=overrides):
+                    args = {"event": event, "ref": "refs/heads/main", "context": context | overrides}
+                    self.assertEqual(gha_if(f"({expression}) == 'pages'", **args), publishes)
+                    if not publishes:
+                        other = expression.replace("github.run_id", "github.other_run_id")
+                        args["context"]["github.other_run_id"] = 18
+                        self.assertTrue(gha_if(f"({expression}) != ({other})", **args))
+        else:
+            self.assertRegex(text, r"(?m)^concurrency:\n  group: pages\n  cancel-in-progress: false$")
 
     def publish_step(self, workflow: str) -> dict:
         steps = workflow_jobs(self.WORKFLOWS / workflow)["publish"]

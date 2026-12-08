@@ -60,6 +60,23 @@ fn boundary_expectations() {
     assert(hashed@ == seq![0u8, 195, 169, 10]);
 }
 
+fn records_covered(changed: usize, matching: usize) -> (covered: bool)
+    ensures covered <==> changed > 0 && matching == changed,
+{
+    0 < changed && matching == changed
+}
+
+fn pages_lock_expectations() {
+    let empty = records_covered(0, 0);
+    let missing = records_covered(3, 2);
+    let extra = records_covered(3, 4);
+    let complete = records_covered(3, 3);
+    assert(!empty);
+    assert(!missing);
+    assert(!extra);
+    assert(complete);
+}
+
 } // verus!
 
 const PROJECTION: &str = "tools/tbook/publication_boundary.py";
@@ -106,28 +123,48 @@ fn verify_boundary() {
     // Run the real test modules only after comparing their live inputs with
     // the bytes read by this compilation. The native dep-info binds these
     // same inputs to the fixed candidate.
-    let sources: [(&str, &[u8]); 9] = [
-        (PROJECTION, include_bytes!("../../tools/tbook/publication_boundary.py")),
+    let projection_bytes = include_bytes!("../../tools/tbook/publication_boundary.py");
+    let acceptance_bytes = include_bytes!("../../tools/ci/harness_accept.py");
+    let sources: [(&str, &[u8]); 19] = [
+        ("tools/node/viz-server.mjs", include_bytes!("../../tools/node/viz-server.mjs")),
+        ("tools/tests/viz_server_hub.mjs", include_bytes!("../../tools/tests/viz_server_hub.mjs")),
+        (PROJECTION, projection_bytes),
         (PRODUCER, include_bytes!("../../tools/tbook/site.py")),
         (SITE_TEST, include_bytes!("../../tools/tests/test_site.py")),
+        ("tools/filters/typst-compat.lua", include_bytes!("../../tools/filters/typst-compat.lua")),
+        ("tools/tests/test_pandoc.py", include_bytes!("../../tools/tests/test_pandoc.py")),
         ("tools/tests/test_template.py", include_bytes!("../../tools/tests/test_template.py")),
         ("tools/tbook/config.py", include_bytes!("../../tools/tbook/config.py")),
         ("theme/site/site.js", include_bytes!("../../theme/site/site.js")),
         ("tools/tests/test_core.py", include_bytes!("../../tools/tests/test_core.py")),
         ("tools/tbook/html.py", include_bytes!("../../tools/tbook/html.py")),
         ("theme/mdbook/tr-book.js", include_bytes!("../../theme/mdbook/tr-book.js")),
+        ("tools/ci/harness_accept.py", acceptance_bytes),
+        ("tools/tests/test_harness.py", include_bytes!("../../tools/tests/test_harness.py")),
+        ("tools/tbook/mdscan.py", include_bytes!("../../tools/tbook/mdscan.py")),
+        ("tools/tbook/model.py", include_bytes!("../../tools/tbook/model.py")),
+        ("tools/tbook/template.py", include_bytes!("../../tools/tbook/template.py")),
+        ("tools/migrations/v2.0.0.py", include_bytes!("../../tools/migrations/v2.0.0.py")),
     ];
     for (path, bytes) in sources {
         assert_eq!(std::fs::read(path).expect(path).as_slice(), bytes, "{path} differs from the compiled input");
     }
     let expected = python_projection();
-    assert_eq!(expected.as_bytes(), sources[0].1, "{PROJECTION} differs from its verified projection");
-
-    let interpreter = if std::path::Path::new(".venv/bin/python").is_file() {
-        ".venv/bin/python"
-    } else {
-        "python3"
+    assert_eq!(expected.as_bytes(), projection_bytes.as_slice(), "{PROJECTION} differs from its verified projection");
+    let acceptance = std::str::from_utf8(acceptance_bytes).expect("read Pages acceptance input");
+    let (_, adapter) = acceptance.split_once("def _records_covered(changed, matching):\n")
+        .expect("find Pages record predicate");
+    let expected = match (records_covered(0, 0), records_covered(3, 2), records_covered(3, 3)) {
+        (false, false, true) => "    return 0 < changed and matching == changed\n",
+        _ => panic!("unexpected Pages record decision"),
     };
+    assert_eq!(adapter.split_once("\n\n").unwrap().0, expected.trim_end_matches('\n'));
+
+    let hub_test = std::process::Command::new("node")
+        .arg("tools/tests/viz_server_hub.mjs").status().expect("test the catalogue HTTP response");
+    assert!(hub_test.success(), "catalogue HTTP response test failed");
+
+    let interpreter = std::env::var_os("TBOOK_PYTHON").unwrap_or_else(|| "python3".into());
     let executable = std::env::current_exe().expect("locate publication check");
     let cache = executable.parent().unwrap().join("pycache");
     let status = std::process::Command::new(interpreter)
@@ -144,8 +181,11 @@ fn verify_boundary() {
             "test_site.SiteBuildTest.test_single_language_site_has_no_localized_catalogues",
             "test_site.SiteBuildTest.test_reader_language_links_use_relative_chapter_paths",
             "test_template.NoBooksTests.test_empty_library_discards_the_host_lock",
+            "test_pandoc.TypstSymbolTest.test_renamed_symbols",
             "test_site.SiteBuildTest.test_post_build_receives_catalogue_digests_before_changes",
             "test_site.SiteBuildTest.test_only_rebuilds_media",
+            "test_harness.AcceptanceTests",
+            "test_template.TestWorkflowSelection",
         ])
         .status()
         .expect("run site publication tests");
@@ -155,6 +195,7 @@ fn verify_boundary() {
 #[verifier::external]
 fn main() {
     boundary_expectations();
+    pages_lock_expectations();
     match std::env::args().nth(1).as_deref() {
         Some("--write") => std::fs::write(PROJECTION, python_projection()).expect("write projection"),
         None => verify_boundary(),

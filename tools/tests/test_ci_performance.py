@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+from types import SimpleNamespace
 import copy
 import importlib.util
 import os
@@ -378,6 +380,197 @@ class FilmBuildTest(unittest.TestCase):
 planner = ci_module("plan")
 
 
+class SourceAdmissionTests(unittest.TestCase):
+    fragment = ".chrono-harness/filemap.research.json"
+    publication = ["books/*/zh/*.md", "books/*/figures/**", "books/*/viz/**", ".chrono-harness/filemap.*.json",
+                   "site.toml", "template.toml", "template-manifest.json"]
+
+    def tree(self, *, files=(), fragment=None, policy=None, contents=None):
+        managed = {"tools/tbook/cli.py": {"sha256": "a" * 64, "mode": "100644"}}
+        data = {
+            "site.toml": "",
+            "template.toml": '[template]\nversion="1"\n[managed]\npaths=["tools/", "docs/"]\nexclude=["docs/project/"]',
+            "template-manifest.json": json.dumps({"schema": planner.template_metadata.MANIFEST_SCHEMA, "files": managed}),
+            "tools/tbook/cli.py": "",
+            self.fragment: json.dumps(fragment if fragment is not None else {"files": []}),
+            **dict.fromkeys(files, ""),
+        }
+        data.update(contents or {})
+        tree = SimpleNamespace(files=set(data), read=data.__getitem__, json=lambda name: json.loads(data[name]),
+                               toml=lambda name: {"ci": {"source_admission": policy}} if name == "site.toml" else {})
+        return tree
+
+    def test_plan_rejects_script_and_self_registration_together(self):
+        script = "docs/project/native-three-query/parallel_probe.py"
+        tree = self.tree(files=[script], fragment={"files": [{"path": script}], "scripts": [{"id": "probe"}]},
+                         policy={"host_paths": self.publication, "files_only_fragments": True})
+        with self.assertRaises(ValueError) as rejected:
+            planner.impact(tree, tree, [script, self.fragment])
+        self.assertIn(script, str(rejected.exception))
+        self.assertIn(self.fragment + ": /scripts", str(rejected.exception))
+
+    def test_moving_project_to_an_admitted_publication_directory_does_not_admit_its_plan(self):
+        path = "books/one/viz/a/model.py"
+        for key in ("projects", "execution_plans", "unit_tests"):
+            with self.subTest(field=key):
+                tree = self.tree(files=[path], fragment={"files": [{"path": path}], key: {"other": {}}},
+                                 policy={"host_paths": self.publication, "files_only_fragments": True})
+                with self.assertRaisesRegex(ValueError, "/" + key):
+                    planner.check_source_admission(tree, [path, self.fragment])
+
+    def test_publication_inputs_and_retirement_are_admitted(self):
+        files = ["books/one/zh/ch.md", "books/one/figures/chart.py", "books/one/viz/tests/chart.test.mjs"]
+        tree = self.tree(files=files, policy={"host_paths": self.publication, "files_only_fragments": True})
+        planner.check_source_admission(tree, ["docs/project/old/replay.py", *files, self.fragment])
+        planner.check_source_admission(tree, ["site.toml"])
+
+    def test_raw_inputs_outside_book_and_root_registration_are_rejected(self):
+        research = ["renamed/probe.py", "lab/input.npz", "elsewhere/requirements.txt"]
+        root = ".chrono-harness/projects.json"
+        tree = self.tree(files=[*research, root], policy={"host_paths": self.publication, "files_only_fragments": True})
+        with self.assertRaises(ValueError) as rejected:
+            planner.check_source_admission(tree, [*research, root])
+        for name in [*research, root]:
+            self.assertIn(name, str(rejected.exception))
+
+    def test_visualization_payload_requires_a_registered_card(self):
+        path = "books/one/viz/renamed/model.js"
+        policy = {"host_paths": self.publication, "registered_visualizations": True}
+        tree = self.tree(files=[path], policy=policy)
+        with self.assertRaisesRegex(ValueError, "absent from the book"):
+            planner.check_source_admission(tree, [path])
+        tree.files.add("books/one/viz/visualizations.json")
+        tree.json = lambda name: {"visualizations": [{"id": "renamed"}]}
+        planner.check_source_admission(tree, [path])
+
+    def test_visualization_test_requires_a_real_card_or_an_import_from_its_suite(self):
+        directory = "books/one/viz/tests/"
+        test, helper, other = [directory + name for name in ("chart.test.mjs", "axes.mjs", "research.test.mjs")]
+        tree = self.tree(files=[helper, other], policy={"registered_visualizations": True}, contents={
+            "books/one/viz/visualizations.json": json.dumps({"visualizations": [{"id": "chart"}]}),
+            test: "import './axes.mjs';",
+        })
+        planner.check_source_admission(tree, [test, helper])
+        with self.assertRaisesRegex(ValueError, "no registered visualization suite"):
+            planner.check_source_admission(tree, [other])
+
+    def test_cited_figure_and_imported_helper_are_admitted_and_orphan_programs_are_rejected(self):
+        directory = "books/one/figures/"
+        chart, helper, orphan = (directory + name for name in ("chart.py", "_axes.py", "verify_parallel.py"))
+        tree = self.tree(files=[helper, orphan], policy={"cited_figures": True}, contents={
+            "books/one/zh/SUMMARY.md": "# Summary\n- [Chapter](ch.md)\n",
+            "books/one/zh/ch.md": '::: {.figure src="chart"}\nCaption\n:::\n',
+            "books/one/zh/orphan.md": '::: {.figure src="verify_parallel"}\n:::\n',
+            chart: "from _axes import draw\n",
+        })
+        planner.check_source_admission(tree, [chart, helper])
+        with self.assertRaisesRegex(ValueError, "no published chapter"):
+            planner.check_source_admission(tree, [orphan])
+
+    def test_retirement_metadata_remains_available_to_registration(self):
+        tree = self.tree(fragment={"files": [], "retirements": [{"test": "old", "replacement": None}]},
+                         policy={"files_only_fragments": True})
+        planner.check_source_admission(tree, [self.fragment])
+        planner.check_source_admission(tree, ["books/one/zh/ch.md"])
+
+    def test_recursive_publishing_paths_retain_the_required_extension(self):
+        tree = self.tree(files=["books/one/en/nested/notes.md", "books/one/en/nested/probe.py"],
+                         policy={"host_paths": ["books/*/en/**/*.md"]})
+        planner.check_source_admission(tree, ["books/one/en/nested/notes.md"])
+        with self.assertRaisesRegex(ValueError, "probe.py"):
+            planner.check_source_admission(tree, ["books/one/en/nested/probe.py"])
+
+    def test_opt_in_and_delta(self):
+        script = "renamed/foo.py"
+        unrestricted = self.tree(files=[script], fragment={"files": [], "scripts": []})
+        planner.check_source_admission(unrestricted, None)
+        restricted = self.tree(files=[script], policy={"host_paths": self.publication})
+        planner.check_source_admission(restricted, ["books/one/zh/ch.md"])
+        with self.assertRaisesRegex(ValueError, script):
+            planner.check_source_admission(restricted, ["site.toml"])
+
+
+
+class FilmLockImpactTest(unittest.TestCase):
+    lock_path = "trureturing.lock.json"
+    citation = "D5/Module/Evidence.cited"
+    row = {"module": "D5.Module.Evidence", "name": "D5.Module.Evidence.cited",
+           "line": 1, "kind": "theorem", "signature": "P", "statement_id": "sha256:first"}
+
+    def tree(self, lock, *, live=False, inputs=None):
+        files = {self.lock_path: json.dumps(lock), "books/one/book.toml": "", "books/two/book.toml": "",
+                 "books/one/films/001-film/film.json": json.dumps({"lean": [self.citation]}),
+                 "books/two/films/001-film/film.json": "{}"}
+        files.update(inputs or {})
+        site = {"site": {"film_release_only": live}}
+        return SimpleNamespace(files=set(files), read=files.__getitem__,
+                               json=lambda path: json.loads(files[path]),
+                               toml=lambda path: site if path == "site.toml" else {})
+
+    def fixed(self, commit="1" * 40, *, cited=row, **declarations):
+        if cited is not None:
+            declarations[self.citation] = cited
+        return dict(repo="org/proofs", branch="main", commit=commit, declarations=declarations)
+
+    def test_fixed_pin_selects_only_changed_render_evidence(self):
+        base = self.tree(self.fixed())
+        cases = (
+            ("new pin", self.fixed("2" * 40), []),
+            ("unrelated declaration", self.fixed(unrelated=self.row), []),
+            ("source line", self.fixed(cited={**self.row, "line": 2}), []),
+            ("signature", self.fixed(cited={**self.row, "signature": "Q"}), ["one/001-film"]),
+            ("digest", self.fixed(cited={**self.row, "statement_id": "sha256:next"}), ["one/001-film"]),
+            ("missing declaration", self.fixed(cited=None), ["one/001-film"]),
+            ("evidence mode", {**self.fixed(), "mode": "lean-source"}, ["one/001-film", "two/001-film"]),
+        )
+        for label, lock, expected in cases:
+            with self.subTest(change=label):
+                candidate = self.tree(lock)
+                for current, previous in ((candidate, base), (base, candidate)):
+                    selected = planner.impact(current, previous, [self.lock_path])
+                    self.assertEqual(selected["films"], expected)
+                    self.assertTrue(selected["site"])
+
+    def test_followed_branch_keeps_mp4_selection_when_evidence_is_unresolved(self):
+        followed = dict(repo="org/proofs", branch="main")
+        tree = self.tree(followed)
+        selected = planner.impact(tree, tree, [self.lock_path])
+        self.assertEqual(selected["films"], ["one/001-film", "two/001-film"])
+
+    def test_live_film_selection_follows_audio_and_pr_player_inputs(self):
+        base = self.tree(self.fixed(), live=True)
+        script = "books/one/films/001-film/script.json"
+        scenes = "books/one/films/001-film/scenes.js"
+        for verify_live_players in (False, True):
+            selected_scene = ["one/001-film"] if verify_live_players else []
+            for changed, expected in (([self.lock_path], []), ([scenes], selected_scene),
+                                      ([self.lock_path, script], ["one/001-film"])):
+                with self.subTest(changed=changed, verify_live_players=verify_live_players):
+                    candidate = self.tree(self.fixed("2" * 40), live=True,
+                                          inputs={script: "{}", scenes: "// changed"})
+                    selected = planner.impact(candidate, base, changed, verify_live_players=verify_live_players)
+                    self.assertEqual(selected["films"], expected)
+                    self.assertTrue(selected["site"])
+
+    def test_pages_branch_pin_refreshes_site_without_audio_shards(self):
+        followed = dict(repo="org/proofs", branch="main")
+        old_sha, new_sha, proof_sha = "1" * 40, "2" * 40, "3" * 40
+        old, new = self.tree(followed, live=True), self.tree(followed, live=True)
+        old.sha, new.sha = old_sha, new_sha
+        old.root = new.root = Path("/unused")
+        revisions = {"HEAD": new, old_sha: old}
+        with mock.patch.object(planner, "Tree", side_effect=lambda root, rev: revisions[rev]), \
+                mock.patch.object(planner, "git", return_value=b""), \
+                mock.patch.object(planner, "ancestor", return_value=True):
+            result = planner.plan(new.root, event="schedule", payload={}, repo="org/books", branch="main",
+                                  ref="refs/heads/main", workflow="pages", base=old_sha,
+                                  pages_branch_head=proof_sha, pages_live_sha=old_sha)
+        self.assertTrue(result["site"])
+        self.assertFalse(result["tasks"]["films"])
+        self.assertEqual(result["coverage"]["pages"]["paths"], [self.lock_path])
+        self.assertEqual(result["coverage"]["pages"]["trureturing_sha"], proof_sha)
+
+
 class AffectedPlanTest(unittest.TestCase):
     """Exercise real Git trees, not path-filter strings or only workflow spelling."""
     def setUp(self):
@@ -517,7 +710,7 @@ class AffectedPlanTest(unittest.TestCase):
             with self.subTest(current=current.sha, previous=previous.sha):
                 paths = ["template.toml", ".chrono-harness/setup.sh", ".config/mise/conf.d/chrono-harness.toml",
                          ".github/workflows/file-checks.yml", ".github/roadmap.cjs",
-                         ".github/workflows/check.yml", ".github/dependabot.yml"]
+                         ".github/dependabot.yml"]
                 result = planner.impact(current, previous, paths, template=True)
                 for key in ("suites", "films", "slides", "exports", "books", "browser_tests"):
                     self.assertEqual(result[key], [], key)
@@ -866,25 +1059,6 @@ class AffectedPlanTest(unittest.TestCase):
         self.write(".github/actions/setup/action.yml", "name: Changed setup\n")
         self.assertNotEqual(planner.signature(planner.Tree(self.root, self.commit()), "runtime"),
                             planner.signature(old, "runtime"))
-
-    def test_lock_refresh_only_selects_films_using_the_changed_declaration(self):
-        import json
-        lock = dict(repo="org/proofs", commit="1" * 40, declarations={"cited": {"line": 1}})
-        self.write("books/one/films/001-film/film.json", json.dumps({"lean": ["cited"]}))
-        self.write("trureturing.lock.json", json.dumps(lock))
-        old = planner.Tree(self.root, self.commit())
-        def films():
-            head = planner.Tree(self.root, self.commit())
-            return planner.impact(head, old, ["trureturing.lock.json"])["films"]
-        lock["declarations"]["other"] = {"line": 2}
-        self.write("trureturing.lock.json", json.dumps(lock))
-        self.assertEqual(films(), [])
-        lock["declarations"]["cited"]["line"] = 3
-        self.write("trureturing.lock.json", json.dumps(lock))
-        self.assertEqual(films(), ["one/001-film"])
-        lock["commit"] = "2" * 40
-        self.write("trureturing.lock.json", json.dumps(lock))
-        self.assertEqual(films(), ["one/001-film", "two/001-film"])
 
     def test_push_scope_ignores_stale_history_before_looking_for_costs(self):
         self.write("books/two/viz/a/model.js", "upstream\n")
@@ -1791,7 +1965,13 @@ class DeploymentCoverageTest(unittest.TestCase):
         self.assertIn("  pull_request:\n", events["ci.yml"])
         self.assertNotIn("  push:\n", events["ci.yml"])
         self.assertIn("  push:\n    branches: [main]", events["pages.yml"])
-        self.assertNotIn("workflow_run:", events["pages.yml"])
+        import tomllib
+        policy = tomllib.loads((workflows.parents[1] / "site.toml").read_text())
+        host = policy.get("template", {}).get("workflows", {}).get("pages")
+        if host and "workflow_run:" in events["pages.yml"]:
+            self.assertRegex(events["pages.yml"], r"(?ms)^  workflow_run:\n(?:    .*\n)*?    types: \[completed\]")
+        else:
+            self.assertNotIn("workflow_run:", events["pages.yml"])
         for block in events.values():
             self.assertNotRegex(block, r"(?m)^    (?:paths|paths-ignore):")
 
