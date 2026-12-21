@@ -1,7 +1,7 @@
 [template]
 name = "chrono-pages"
 repo = "ChronoAIProject/chrono-pages-template"
-version = "1.4.0"
+version = "1.4.1"
 tag_prefix = "chrono-pages-v"
 
 [managed]
