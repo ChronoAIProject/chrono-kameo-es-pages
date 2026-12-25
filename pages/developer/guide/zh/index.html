@@ -59,6 +59,10 @@
 
     <section class="chapter" id="quickstart" aria-labelledby="quick-title">
       <div class="chapter-head"><h2 id="quick-title">运行第一笔订单</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">订单示例源码 ↗</a></div>
+      <div id="versions">
+        <p class="section-intro">本页订单命令和 API 均按 <strong>v0.4.3 LTS</strong> 编写（2026 年 12 月 25 日核对）。需要 MongoCrud 的只读集合时，先看 <a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.7.0">v0.7.0 功能发行与升级要点</a>，再按<a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.7.0/README.md#升级与故障报告">迁移步骤</a>使用<a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.7.0/docs/crud.md">同版 API</a>。</p>
+        <p class="note">已有项目请先在 <code>Cargo.lock</code> 中查找 <code>chrono-kameo-es</code>。例如 <code>version = "0.5.1"</code> 且 <code>source</code> 含 <code>?tag=v0.5.1#3aff5489…</code> 时，打开<a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/3aff54898c949289df2624ac531b21a242eb3276">井号后完整提交对应的文档</a>。<a href="cluster/#activation">双节点演练</a>请另建目录，检出指定提交 <code>dc96f37</code>，单独准备 MongoDB。</p>
+      </div>
       <div class="split">
         <div class="explanation"><h3>先用内存模式</h3><p>安装 Git、rustup 和平台所需的 Rust 构建工具。检出标签后使用仓库固定的 Rust 1.97.0 与 Cargo.lock。无参数演示无需启动服务或设置环境变量。</p><p>示例向 Kameo actor 发送发货消息。每次运行都会创建新的内存实体，第一条事件的版本为 1。</p></div>
         <div class="terminal">
