@@ -59,6 +59,10 @@
 
     <section class="chapter" id="quickstart" aria-labelledby="quick-title">
       <div class="chapter-head"><h2 id="quick-title">Run your first order</h2><a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.4.3/examples/order.rs">Order example source ↗</a></div>
+      <div id="versions">
+        <p class="section-intro">The order commands and API on this page target <strong>v0.4.3 LTS</strong> (checked 25 December 2026). For read-only collections with MongoCrud, read the <a href="https://github.com/ChronoAIProject/chrono-kameo-es/releases/tag/v0.7.0">v0.7.0 feature release and upgrade notes</a>, then follow the <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.7.0/README.md#升级与故障报告">migration steps</a> and use the <a href="https://github.com/ChronoAIProject/chrono-kameo-es/blob/v0.7.0/docs/crud.md">matching API</a>.</p>
+        <p class="note">For an existing project, find <code>chrono-kameo-es</code> in <code>Cargo.lock</code>. For example, if <code>version = "0.5.1"</code> and <code>source</code> contains <code>?tag=v0.5.1#3aff5489…</code>, read the <a href="https://github.com/ChronoAIProject/chrono-kameo-es/tree/3aff54898c949289df2624ac531b21a242eb3276">docs at the full commit after the #</a>. For the <a href="cluster/#activation">two-node walkthrough</a>, check out the pinned commit <code>dc96f37</code> in a separate directory and prepare a dedicated MongoDB database.</p>
+      </div>
       <div class="split">
         <div class="explanation"><h3>Start in memory</h3><p>Use Git, rustup and your platform’s Rust build tools. The tagged checkout selects Rust 1.97.0 and carries its own Cargo.lock. The zero-argument demo needs no services or environment variables.</p><p>The example sends a shipping message to a Kameo actor. Each run opens a fresh in-memory entity and accepts its first event at revision 1.</p></div>
         <div class="terminal">
