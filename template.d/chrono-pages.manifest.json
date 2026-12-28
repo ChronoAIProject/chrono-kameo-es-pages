@@ -1,14 +1,14 @@
 {
   "schema": "trureturing-books.template-manifest.v1",
   "template": "chrono-pages",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "files": {
     "docs/layer-chrono-pages/README.md": {
       "sha256": "c08b13e1d77231babc8dec5651267a74c5b8635da973426615577c42bc90c721",
       "mode": "100644"
     },
     "docs/layer-chrono-pages/themes.md": {
-      "sha256": "bec98985cb6ce22c70cc9f22a88456bf33ad3752df0b2efdc5f0330bfbad3059",
+      "sha256": "79ea7ce98e50d8685a968f8a20511274c68ede5844d9c56b428ad4f4c08daca6",
       "mode": "100644"
     },
     "pages/chrono/home.html": {
@@ -68,7 +68,7 @@
       "mode": "100644"
     },
     "pages/chrono/styles/fonts/inter-latin-wght-normal.woff2": {
-      "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
+      "sha256": "7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90",
       "mode": "100644"
     },
     "pages/chrono/styles/fonts/inter-tight-OFL.txt": {

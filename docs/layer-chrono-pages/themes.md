@@ -16,4 +16,11 @@
 
 主题名称、色值和字体栈取自 Chrono App Template 提交 `344183d29308ca5f6cfd1faf7525b1b0117bbd3b`。 [config.ts](https://github.com/ChronoAIProject/chrono-app-template/blob/344183d29308ca5f6cfd1faf7525b1b0117bbd3b/web/src/config.ts) · [styles.css](https://github.com/ChronoAIProject/chrono-app-template/blob/344183d29308ca5f6cfd1faf7525b1b0117bbd3b/web/src/styles.css) · [corporate.css](https://github.com/ChronoAIProject/chrono-app-template/blob/344183d29308ca5f6cfd1faf7525b1b0117bbd3b/web/src/corporate.css)
 
-`fonts/` 保存源项目锁定的四个 Fontsource Variable 5.3.0 包中的 Latin 正体可变字重 WOFF2 原件及 SIL Open Font License 1.1 文本。其他字符使用各主题的后备字体栈。 [源项目锁文件](https://github.com/ChronoAIProject/chrono-app-template/blob/344183d29308ca5f6cfd1faf7525b1b0117bbd3b/web/package-lock.json)
+`fonts/` 保存四个正式 Fontsource Variable 包的 Latin 正体可变字重 WOFF2 原件及 SIL Open Font License 1.1 文本。其他字符使用各主题的后备字体栈。
+
+| 字体 | npm 包版本 |
+| --- | --- |
+| geist | [`@fontsource-variable/geist@5.3.1`](https://www.npmjs.com/package/@fontsource-variable/geist/v/5.3.1) |
+| inter | [`@fontsource-variable/inter@5.3.2`](https://www.npmjs.com/package/@fontsource-variable/inter/v/5.3.2) |
+| inter-tight | [`@fontsource-variable/inter-tight@5.3.1`](https://www.npmjs.com/package/@fontsource-variable/inter-tight/v/5.3.1) |
+| mona-sans | [`@fontsource-variable/mona-sans@5.3.1`](https://www.npmjs.com/package/@fontsource-variable/mona-sans/v/5.3.1) |
